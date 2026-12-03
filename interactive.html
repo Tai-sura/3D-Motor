@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D Simple DC Motor Interactive Lab — HKDSE / IGCSE</title>
+  <style>
+    @font-face {
+      font-family: "Noto Sans HK";
+      src: url("assets/fonts/NotoSansHK-VF.ttf") format("truetype");
+      font-weight: 100 900;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "Noto Serif HK";
+      src: url("assets/fonts/NotoSerifHK-VF.ttf") format("truetype");
+      font-weight: 200 900;
+      font-display: swap;
+    }
+    :root {
+      --bg: #0b1120;
+      --panel: #111827;
+      --card: #1e293b;
+      --border: rgba(148, 163, 184, 0.22);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --purple: #a855f7;
+      --gold: #f59e0b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Noto Sans HK", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 18px;
+      background: rgba(15, 23, 42, 0.96);
+      border-bottom: 1px solid var(--border);
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .brand h1 { font-size: 18px; font-weight: 800; letter-spacing: 0.2px; }
+    .brand p { font-size: 12px; color: var(--muted); }
+    .header-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    button {
+      font-family: inherit;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      padding: 7px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      transition: all 0.15s ease;
+    }
+    button:hover { border-color: var(--accent); background: #263449; }
+    button.active {
+      background: rgba(56, 189, 248, 0.2);
+      border-color: var(--accent);
+      color: #7dd3fc;
+    }
+    #btnLang {
+      background: linear-gradient(135deg, #2563eb, #7c3aed);
+      border-color: transparent;
+      color: #fff;
+      font-weight: 700;
+    }
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 440px;
+      min-height: 0;
+    }
+    #viewport {
+      position: relative;
+      background: #0f172a;
+      min-height: 360px;
+    }
+    #canvas3d { display: block; width: 100%; height: 100%; }
+    .hud-overlay {
+      position: absolute;
+      left: 16px;
+      right: 16px;
+      top: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      pointer-events: none;
+      gap: 12px;
+    }
+    .telemetry {
+      display: flex;
+      gap: 10px;
+      background: rgba(15, 23, 42, 0.84);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 14px;
+      font-size: 13px;
+    }
+    .telemetry span strong { color: var(--gold); margin-left: 4px; }
+    .click-tip {
+      background: rgba(15, 23, 42, 0.82);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 12px;
+      color: #cbd5e1;
+      max-width: 340px;
+    }
+    #partInspector {
+      position: absolute;
+      left: 16px;
+      bottom: 16px;
+      max-width: 440px;
+      background: rgba(15, 23, 42, 0.94);
+      border: 1px solid var(--accent);
+      border-radius: 12px;
+      padding: 14px 16px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+    }
+    #partInspector.hidden { display: none; }
+    .insp-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+    .insp-head span { font-size: 11px; color: var(--accent); font-weight: 700; text-transform: uppercase; }
+    #partName { font-size: 16px; font-weight: 800; margin-bottom: 6px; color: #fde68a; }
+    #partDesc { font-size: 13px; line-height: 1.5; color: #e2e8f0; }
+
+    aside {
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      border-bottom: 1px solid var(--border);
+      background: #0f172a;
+    }
+    .tab-btn {
+      border: none;
+      border-bottom: 3px solid transparent;
+      border-radius: 0;
+      background: transparent;
+      padding: 12px 6px;
+      font-size: 13px;
+    }
+    .tab-btn.active {
+      background: rgba(56, 189, 248, 0.08);
+      border-bottom-color: var(--accent);
+      color: var(--accent);
+    }
+    .tab-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px 16px 24px;
+    }
+    .tab-panel.hidden { display: none; }
+    .section {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      margin-bottom: 12px;
+    }
+    .section h3 {
+      font-size: 12px;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      margin-bottom: 9px;
+    }
+    .btn-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .btn-grid-4 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+    .slider-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 10px;
+    }
+    .slider-row input[type="range"] { flex: 1; accent-color: var(--accent); }
+    .status-banner {
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1.45;
+      margin-bottom: 12px;
+      border: 1px solid;
+    }
+    .status-ok { background: rgba(16, 185, 129, 0.14); border-color: #10b981; color: #a7f3d0; }
+    .status-swap { background: rgba(14, 165, 233, 0.16); border-color: #38bdf8; color: #bae6fd; }
+    .status-gap { background: rgba(244, 114, 182, 0.16); border-color: #f472b6; color: #fbcfe8; }
+    .status-err { background: rgba(225, 29, 72, 0.18); border-color: #fb7185; color: #fecdd3; }
+
+    #crossSectionCanvas {
+      width: 100%;
+      height: auto;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      display: block;
+    }
+    .cheat-card {
+      background: rgba(15, 23, 42, 0.75);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      border-radius: 10px;
+      padding: 12px;
+      margin-top: 12px;
+      font-size: 13px;
+      line-height: 1.55;
+    }
+    .cheat-card h4 { color: #fde68a; font-size: 13px; margin-bottom: 6px; }
+    .cheat-step { padding: 4px 8px; border-left: 3px solid var(--accent); margin: 5px 0; background: rgba(255,255,255,0.04); border-radius: 4px; }
+    .cheat-note { font-size: 12px; color: var(--muted); margin-top: 6px; }
+
+    .quiz-meta { font-size: 12px; color: var(--accent); font-weight: 700; margin-bottom: 8px; }
+    .quiz-q { font-size: 15px; font-weight: 700; line-height: 1.5; margin-bottom: 12px; }
+    .quiz-opts { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+    .quiz-opt { text-align: left; padding: 10px 12px; line-height: 1.4; }
+    .quiz-opt.correct { background: rgba(16, 185, 129, 0.25); border-color: #10b981; color: #ecfdf5; }
+    .quiz-opt.wrong { background: rgba(225, 29, 72, 0.25); border-color: #fb7185; color: #ffe4e6; }
+    .quiz-fb { padding: 10px 12px; border-radius: 8px; font-size: 13px; line-height: 1.5; margin-bottom: 10px; }
+    .quiz-fb.ok { background: rgba(16, 185, 129, 0.16); border: 1px solid #10b981; }
+    .quiz-fb.bad { background: rgba(225, 29, 72, 0.16); border: 1px solid #fb7185; }
+    .quiz-fb.hidden { display: none; }
+
+    @media (max-width: 960px) {
+      body { height: auto; overflow: auto; }
+      main { grid-template-columns: 1fr; }
+      #viewport { height: 55vh; }
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/three.module.js",
+        "three/addons/": "./vendor/three/addons/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1 data-i18n="appTitle">3D 簡易直流馬達物理實驗室</h1>
+      <p data-i18n="appSubtitle">HKDSE / IGCSE 電磁學互動教具 · 含真人 3D 弗萊明左手定則</p>
+    </div>
+    <div class="header-actions">
+      <button id="btnView3d" data-i18n="view3d">3D 斜角全景</button>
+      <button id="btnViewEye" data-i18n="viewEye">👁️ 眼睛正面視角</button>
+      <button id="btnViewComm" data-i18n="viewCommutator">換向器微距</button>
+      <button id="btnResetAll" data-i18n="resetAll">重設全部</button>
+      <button id="btnLang">English</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="viewport">
+      <canvas id="canvas3d"></canvas>
+      <div class="hud-overlay">
+        <div class="telemetry">
+          <span>θ:<strong id="valAngle">18°</strong></span>
+          <span>τ:<strong id="valTorque">1.38</strong></span>
+          <span>I:<strong id="valCurrent">A:⊙ B:⊗</strong></span>
+        </div>
+        <div class="click-tip" data-i18n="clickHint"></div>
+      </div>
+
+      <div id="partInspector" class="hidden">
+        <div class="insp-head">
+          <span data-i18n="inspectorTitle">3D 零件考綱詳解</span>
+          <button id="btnCloseInspector" data-i18n="close" style="padding:3px 8px;font-size:11px;">關閉</button>
+        </div>
+        <div id="partName"></div>
+        <div id="partDesc"></div>
+      </div>
+    </section>
+
+    <aside>
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="controls" data-i18n="tabControls">模擬控制</button>
+        <button class="tab-btn" data-tab="diagram" data-i18n="tabCrossSection">考卷截面＋力矩圖</button>
+        <button class="tab-btn" data-tab="quiz" data-i18n="tabQuiz">必考小測 (5題)</button>
+      </div>
+
+      <div class="tab-body">
+        <div id="liveStatusBox" class="status-banner status-ok"></div>
+
+        <!-- TAB 1: CONTROLS -->
+        <div id="panel-controls" class="tab-panel">
+          <div class="section">
+            <h3 data-i18n="secMode">馬達結構模式</h3>
+            <div class="btn-grid-2">
+              <button id="btnNoComm" data-i18n="modeNoComm"></button>
+              <button id="btnSplitRing" class="active" data-i18n="modeSplitRing"></button>
+            </div>
+            <h3 style="margin-top:10px;" data-i18n="coilTurnsLabel">線圈匝數</h3>
+            <div class="btn-grid-2">
+              <button id="btnSingleTurn" data-i18n="turnSingle"></button>
+              <button id="btnMultiTurn" class="active" data-i18n="turnMulti"></button>
+            </div>
+          </div>
+
+          <div class="section">
+            <h3 data-i18n="secHand">3D 弗萊明左手定則模型 (GLB)</h3>
+            <div class="btn-grid-4">
+              <button data-hand="none" data-i18n="handOff"></button>
+              <button data-hand="left" class="active" data-i18n="handLeft"></button>
+              <button data-hand="right" data-i18n="handRight"></button>
+              <button data-hand="both" data-i18n="handBoth"></button>
+            </div>
+          </div>
+
+          <div class="section">
+            <h3 data-i18n="secPlayback">角度與時間控制</h3>
+            <div class="btn-grid-2">
+              <button id="btnPlay"></button>
+              <button id="btnSlow"></button>
+            </div>
+            <div class="slider-row">
+              <span data-i18n="angleLabel" style="font-size:12px;">θ</span>
+              <input id="angleSlider" type="range" min="0" max="720" step="1" value="18" />
+              <strong id="angleNum" style="width:44px;text-align:right;font-size:13px;">18°</strong>
+            </div>
+            <h3 style="margin-top:10px;" data-i18n="secShortcuts">4 大必考定格捷徑</h3>
+            <div class="btn-grid-4">
+              <button data-preset="0" data-i18n="sc0"></button>
+              <button data-preset="45" data-i18n="sc45"></button>
+              <button data-preset="90" data-i18n="sc90"></button>
+              <button data-preset="105" data-i18n="sc105"></button>
+            </div>
+          </div>
+
+          <div class="section">
+            <h3 data-i18n="secWhatIf">What-If 變題實驗器</h3>
+            <div class="btn-grid-2" style="margin-bottom:8px;">
+              <button id="btnRevBat" data-i18n="revBattery"></button>
+              <button id="btnSwapPoles" data-i18n="swapPoles"></button>
+            </div>
+            <div class="btn-grid-2">
+              <button id="btnShowB" class="active" data-i18n="showB"></button>
+              <button id="btnShowF" class="active" data-i18n="showF"></button>
+            </div>
+            <button id="btnShowEye" style="width:100%;margin-top:8px;" data-i18n="showEye"></button>
+          </div>
+        </div>
+
+        <!-- TAB 2: 2D CROSS-SECTION & TORQUE -->
+        <div id="panel-diagram" class="tab-panel hidden">
+          <div class="section">
+            <h3 data-i18n="crossSectionTitle">眼睛正面 2D 考卷截面與外電路</h3>
+            <canvas id="crossSectionCanvas" width="460" height="440"></canvas>
+          </div>
+          <div class="cheat-card">
+            <h4 data-i18n="cheatTitle"></h4>
+            <div class="cheat-step" data-i18n="cheat1"></div>
+            <div class="cheat-step" data-i18n="cheat2"></div>
+            <div class="cheat-step" data-i18n="cheat3"></div>
+            <div class="cheat-note" data-i18n="cheatNote"></div>
+          </div>
+        </div>
+
+        <!-- TAB 3: EXAM QUIZ -->
+        <div id="panel-quiz" class="tab-panel hidden">
+          <div class="section">
+            <div id="quizMeta" class="quiz-meta"></div>
+            <div id="quizQuestion" class="quiz-q"></div>
+            <div id="quizOptions" class="quiz-opts"></div>
+            <div id="quizFeedback" class="quiz-fb hidden"></div>
+            <div class="btn-grid-2">
+              <button id="btnQuizDemo" data-i18n="quizDemoBtn"></button>
+              <button id="btnQuizNext" data-i18n="quizNext"></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <script type="module" src="./src/interactiveMain.js"></script>
+</body>
+</html>
