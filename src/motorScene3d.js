@@ -495,48 +495,90 @@ export class DCMotor3D {
     this.batteryGroup.add(longPlate, shortPlate, cellGap, makeHitProxy(new THREE.BoxGeometry(0.50, 0.56, 0.34), 'battery'));
     this.brushCircuitGroup.add(this.batteryGroup);
 
-    // --- No-Commutator direct leads (shown when hasCommutator = false) ---
+    // --- No-Commutator dynamic flexible direct leads + full DC battery ---
     this.directLeadsGroup = new THREE.Group();
-    const directWire = new THREE.Mesh(
-      new THREE.TubeGeometry(
-        new THREE.CatmullRomCurve3([
-          new THREE.Vector3(-0.22, 0, 1.38),
-          new THREE.Vector3(-0.22, -0.35, 1.65),
-          new THREE.Vector3(-0.10, -0.35, 1.72),
-        ]),
-        24,
-        0.026,
-        10,
-        false
-      ),
-      this.copperMat
+    this.directWireA = new THREE.Mesh(new THREE.BufferGeometry(), this.extWireActiveMat);
+    this.directWireB = new THREE.Mesh(new THREE.BufferGeometry(), this.extWireActiveMat);
+    this.directWireA.castShadow = true;
+    this.directWireB.castShadow = true;
+    this.directWireA.userData.partId = 'battery';
+    this.directWireB.userData.partId = 'battery';
+
+    const jointGeo = new THREE.SphereGeometry(0.056, 14, 10);
+    this.directJointA = new THREE.Mesh(jointGeo, this.copperMat);
+    this.directJointB = new THREE.Mesh(jointGeo, this.copperMat);
+    this.directJointA.castShadow = true;
+    this.directJointB.castShadow = true;
+    this.directJointA.userData.partId = 'coil';
+    this.directJointB.userData.partId = 'coil';
+
+    this.directBatteryGroup = new THREE.Group();
+    this.directBatteryGroup.position.set(0, -1.02, 1.62);
+    const dLongPlate = new THREE.Mesh(
+      new RoundedBoxGeometry(0.05, 0.42, 0.24, 2, 0.01),
+      new THREE.MeshStandardMaterial({ color: 0xe53935, roughness: 0.35, metalness: 0.2 })
     );
-    const directWire2 = new THREE.Mesh(
-      new THREE.TubeGeometry(
-        new THREE.CatmullRomCurve3([
-          new THREE.Vector3(0.22, 0, 1.38),
-          new THREE.Vector3(0.22, -0.35, 1.65),
-          new THREE.Vector3(0.10, -0.35, 1.72),
-        ]),
-        24,
-        0.026,
-        10,
-        false
-      ),
-      this.copperMat
+    dLongPlate.position.x = -0.10;
+    const dShortPlate = new THREE.Mesh(
+      new RoundedBoxGeometry(0.09, 0.22, 0.24, 2, 0.01),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.4, metalness: 0.3 })
     );
-    const miniBatL = new THREE.Mesh(
-      new THREE.BoxGeometry(0.035, 0.28, 0.12),
-      new THREE.MeshStandardMaterial({ color: 0xe53935 })
+    dShortPlate.position.x = 0.10;
+    const dCellGap = new THREE.Mesh(
+      new THREE.BoxGeometry(0.16, 0.04, 0.04),
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8 })
     );
-    miniBatL.position.set(-0.06, -0.35, 1.72);
-    const miniBatR = new THREE.Mesh(
-      new THREE.BoxGeometry(0.06, 0.14, 0.12),
-      new THREE.MeshStandardMaterial({ color: 0x334155 })
+    tagPart(dLongPlate, 'battery');
+    tagPart(dShortPlate, 'battery');
+    tagPart(dCellGap, 'battery');
+    this.directBatteryGroup.add(dLongPlate, dShortPlate, dCellGap, makeHitProxy(new THREE.BoxGeometry(0.50, 0.56, 0.34), 'battery'));
+
+    this.directLeadsGroup.add(
+      this.directWireA,
+      this.directWireB,
+      this.directJointA,
+      this.directJointB,
+      this.directBatteryGroup
     );
-    miniBatR.position.set(0.06, -0.35, 1.72);
-    this.directLeadsGroup.add(directWire, directWire2, miniBatL, miniBatR);
     this.group.add(this.directLeadsGroup);
+
+    this._lastDirectTheta = NaN;
+    this._lastDirectMulti = null;
+    this._updateDirectLeads(0, true);
+  }
+
+  _updateDirectLeads(thetaRad, multiTurn) {
+    const rLead = multiTurn ? 0.24 : 0.22;
+    const xA = -rLead * Math.cos(thetaRad);
+    const yA = rLead * Math.sin(thetaRad);
+    const xB = -xA;
+    const yB = -yA;
+
+    this.directJointA.position.set(xA, yA, 1.38);
+    this.directJointB.position.set(xB, yB, 1.38);
+
+    const curveA = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(xA, yA, 1.38),
+      new THREE.Vector3(xA * 1.15, yA * 1.15, 1.52),
+      new THREE.Vector3(xA * 0.65 - 0.26, yA * 0.55 - 0.30, 1.74),
+      new THREE.Vector3(-0.56, -0.84, 1.68),
+      new THREE.Vector3(-0.10, -1.02, 1.62),
+    ]);
+    const curveB = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(xB, yB, 1.38),
+      new THREE.Vector3(xB * 1.15, yB * 1.15, 1.50),
+      new THREE.Vector3(xB * 0.65 + 0.26, yB * 0.55 - 0.30, 1.58),
+      new THREE.Vector3(0.56, -0.84, 1.60),
+      new THREE.Vector3(0.10, -1.02, 1.62),
+    ]);
+
+    this.directWireA.geometry.dispose();
+    this.directWireB.geometry.dispose();
+    this.directWireA.geometry = new THREE.TubeGeometry(curveA, 32, 0.028, 10, false);
+    this.directWireB.geometry = new THREE.TubeGeometry(curveB, 32, 0.028, 10, false);
+
+    this._lastDirectTheta = thetaRad;
+    this._lastDirectMulti = multiTurn;
   }
 
   _buildVectorsAndCues() {
@@ -648,6 +690,7 @@ export class DCMotor3D {
 
     // Battery polarity flip
     this.batteryGroup.rotation.y = batteryReversed ? Math.PI : 0;
+    this.directBatteryGroup.rotation.y = batteryReversed ? Math.PI : 0;
 
     // 4. Open circuit grey tint at insulating gap or external switch open
     const isCircuitDead = !circuitClosed || state.inGap;
@@ -655,6 +698,13 @@ export class DCMotor3D {
     this.extWires.forEach((w) => {
       w.material = activeExtMat;
     });
+    const directMat = !circuitClosed ? this.extWireGreyMat : this.extWireActiveMat;
+    this.directWireA.material = directMat;
+    this.directWireB.material = directMat;
+
+    if (!hasCommutator && (state.thetaRad !== this._lastDirectTheta || multiTurn !== this._lastDirectMulti)) {
+      this._updateDirectLeads(state.thetaRad, multiTurn);
+    }
 
     // 5. Current chevrons along Side A (-X) & Side B (+X) in rotor local space
     this.chevA.forEach((c) => {

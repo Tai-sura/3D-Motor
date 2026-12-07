@@ -181,6 +181,70 @@ export function drawCrossSectionAndTorque(canvas, state, opts) {
     drawHalfRing(Math.PI + rot, '#EF4444'); // Red (Side A)
     drawHalfRing(0 + rot, '#0EA5E9'); // Blue (Side B)
     ctx.restore();
+  } else {
+    // No Commutator: flexible direct wires from inner coil ends to fixed DC battery
+    const cosT2 = Math.cos(state.thetaRad);
+    const sinT2 = Math.sin(state.thetaRad);
+    const rLead2d = 34;
+    const lxA = cx - rLead2d * cosT2;
+    const lyA = cy - rLead2d * sinT2;
+    const lxB = cx + rLead2d * cosT2;
+    const lyB = cy + rLead2d * sinT2;
+    const batY = cy + 122;
+    const wireCol = !circuitClosed ? '#94A3B8' : '#F59E0B';
+
+    ctx.save();
+    ctx.strokeStyle = wireCol;
+    ctx.lineWidth = 3.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(lxA, lyA);
+    ctx.bezierCurveTo(lxA - 42, cy + 52, cx - 96, cy + 108, cx - 16, batY);
+    ctx.moveTo(lxB, lyB);
+    ctx.bezierCurveTo(lxB + 42, cy + 68, cx + 96, cy + 114, cx + 16, batY);
+    ctx.stroke();
+
+    // Terminal solder dots at coil leads
+    ctx.fillStyle = '#DC2626';
+    ctx.beginPath();
+    ctx.arc(lxA, lyA, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0284C7';
+    ctx.beginPath();
+    ctx.arc(lxB, lyB, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (!circuitClosed) {
+      ctx.strokeStyle = '#E11D48';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(cx + 58, batY - 4);
+      ctx.lineTo(cx + 76, batY - 24);
+      ctx.stroke();
+    }
+
+    // DC Battery symbol
+    const leftLong = !batteryReversed;
+    ctx.strokeStyle = '#DC2626';
+    ctx.lineWidth = leftLong ? 4 : 7;
+    ctx.beginPath();
+    ctx.moveTo(cx - 14, batY - (leftLong ? 18 : 9));
+    ctx.lineTo(cx - 14, batY + (leftLong ? 18 : 9));
+    ctx.stroke();
+
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = leftLong ? 7 : 4;
+    ctx.beginPath();
+    ctx.moveTo(cx + 14, batY - (leftLong ? 9 : 18));
+    ctx.lineTo(cx + 14, batY + (leftLong ? 9 : 18));
+    ctx.stroke();
+
+    ctx.font = '700 15px "Noto Sans HK", sans-serif';
+    ctx.fillStyle = '#DC2626';
+    ctx.fillText(leftLong ? '+' : '-', cx - 26, batY - 14);
+    ctx.fillStyle = '#334155';
+    ctx.fillText(leftLong ? '-' : '+', cx + 26, batY - 14);
+    ctx.restore();
   }
 
   // Coil Wire Cross-Sections (Side A & Side B)

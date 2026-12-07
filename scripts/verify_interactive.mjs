@@ -158,7 +158,24 @@ try {
   await page.click('#btnQuizNext');
   const summaryVisible = await page.evaluate(() => !document.getElementById('quizSummary').classList.contains('hidden'));
 
-  // 8. Mobile viewport screenshot check
+  // 8. No-Commutator dynamic flexible leads verification at 90° and 135°
+  await page.click('[data-tab="controls"]');
+  await page.click('#btnNoComm');
+  await page.click('[data-preset="90"]');
+  await new Promise((r) => setTimeout(r, 250));
+  await page.screenshot({ path: path.join(rootDir, 'renders', 'qc_nocomm_90.png') });
+  await page.evaluate(() => window.__dcMotorDebug.setAngle(135));
+  await page.click('[data-tab="diagram"]');
+  await new Promise((r) => setTimeout(r, 250));
+  await page.screenshot({ path: path.join(rootDir, 'renders', 'qc_nocomm_135.png') });
+  await page.click('[data-tab="controls"]');
+  await page.click('#btnRevBat');
+  await page.click('#btnToggleCircuit');
+  await page.click('#btnToggleCircuit');
+  await page.click('#btnRevBat');
+  await page.click('#btnSplitRing');
+
+  // 9. Mobile viewport screenshot check
   await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 });
   await page.click('#btnLangZh');
   await page.click('[data-tab="controls"]');
