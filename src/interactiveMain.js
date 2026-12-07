@@ -397,7 +397,7 @@ function syncScene() {
       phys.fAy !== 0;
     handLeft.group.visible = showL;
     if (showL) {
-      handLeft.group.position.set(xA - 0.16, yA, 1.56);
+      handLeft.group.position.set(xA * 1.26, yA * 1.26, 1.56);
       handLeft.group.scale.setScalar(0.92);
       handLeft.orientTo(
         bVec,
@@ -420,7 +420,7 @@ function syncScene() {
       phys.fBy !== 0;
     handRight.group.visible = showR;
     if (showR) {
-      handRight.group.position.set(xB + 0.16, yB, 1.56);
+      handRight.group.position.set(xB * 1.26, yB * 1.26, 1.56);
       handRight.group.scale.setScalar(0.92);
       handRight.orientTo(
         bVec,
@@ -471,7 +471,8 @@ function syncScene() {
     elFormulaCond.textContent = t.formulaCondGap;
   } else if (!appState.hasCommutator && Math.cos(thetaRad) < 0) {
     elStatusBox.className = 'status-banner status-err';
-    elStatusBox.textContent = t.statusBrake;
+    elStatusBox.textContent =
+      dispDeg > 150 && dispDeg < 345 ? `${t.statusBrake} ${t.statusTwistNote}` : t.statusBrake;
     elFormulaCond.className = 'formula-cond';
     elFormulaCond.textContent = t.formulaCondActive;
   } else if (phys.swapped) {

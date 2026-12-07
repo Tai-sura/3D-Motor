@@ -513,7 +513,7 @@ export class DCMotor3D {
     this.directJointB.userData.partId = 'coil';
 
     this.directBatteryGroup = new THREE.Group();
-    this.directBatteryGroup.position.set(0, -1.02, 1.62);
+    this.directBatteryGroup.position.set(0, -1.02, 1.88);
     const dLongPlate = new THREE.Mesh(
       new RoundedBoxGeometry(0.05, 0.42, 0.24, 2, 0.01),
       new THREE.MeshStandardMaterial({ color: 0xe53935, roughness: 0.35, metalness: 0.2 })
@@ -533,11 +533,22 @@ export class DCMotor3D {
     tagPart(dCellGap, 'battery');
     this.directBatteryGroup.add(dLongPlate, dShortPlate, dCellGap, makeHitProxy(new THREE.BoxGeometry(0.50, 0.56, 0.34), 'battery'));
 
+    const grommetGeo = new THREE.TorusGeometry(0.044, 0.015, 10, 18);
+    const grommetMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55, metalness: 0.25 });
+    const grommetL = new THREE.Mesh(grommetGeo, grommetMat);
+    grommetL.position.set(-0.24, 0, 1.88);
+    const grommetR = new THREE.Mesh(grommetGeo, grommetMat);
+    grommetR.position.set(0.24, 0, 1.88);
+    tagPart(grommetL, 'battery');
+    tagPart(grommetR, 'battery');
+
     this.directLeadsGroup.add(
       this.directWireA,
       this.directWireB,
       this.directJointA,
       this.directJointB,
+      grommetL,
+      grommetR,
       this.directBatteryGroup
     );
     this.group.add(this.directLeadsGroup);
@@ -548,34 +559,51 @@ export class DCMotor3D {
   }
 
   _updateDirectLeads(thetaRad, multiTurn) {
+    const tau2 = Math.PI * 2;
+    const normTheta = ((thetaRad % tau2) + tau2) % tau2;
     const rLead = multiTurn ? 0.24 : 0.22;
-    const xA = -rLead * Math.cos(thetaRad);
-    const yA = rLead * Math.sin(thetaRad);
-    const xB = -xA;
-    const yB = -yA;
+    const rEnd = 0.24;
+    const z0 = 1.38;
+    const z1 = 1.88;
 
-    this.directJointA.position.set(xA, yA, 1.38);
-    this.directJointB.position.set(xB, yB, 1.38);
+    const xA = -rLead * Math.cos(normTheta);
+    const yA = rLead * Math.sin(normTheta);
+    this.directJointA.position.set(xA, yA, z0);
+    this.directJointB.position.set(-xA, -yA, z0);
 
-    const curveA = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(xA, yA, 1.38),
-      new THREE.Vector3(xA * 1.15, yA * 1.15, 1.52),
-      new THREE.Vector3(xA * 0.65 - 0.26, yA * 0.55 - 0.30, 1.74),
-      new THREE.Vector3(-0.56, -0.84, 1.68),
-      new THREE.Vector3(-0.10, -1.02, 1.62),
-    ]);
-    const curveB = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(xB, yB, 1.38),
-      new THREE.Vector3(xB * 1.15, yB * 1.15, 1.50),
-      new THREE.Vector3(xB * 0.65 + 0.26, yB * 0.55 - 0.30, 1.58),
-      new THREE.Vector3(0.56, -0.84, 1.60),
-      new THREE.Vector3(0.10, -1.02, 1.62),
-    ]);
+    const ptsA = [];
+    const ptsB = [];
+    const steps = 12;
+    for (let i = 0; i <= steps; i++) {
+      const u = i / steps;
+      const e = u * u * (3 - 2 * u);
+      const z = z0 + (z1 - z0) * u;
+      // Waist stays >= 0.18 so opposing strands stay >= 0.36 apart (>6x wire diameter)
+      const r = rLead + (rEnd - rLead) * u - 0.04 * Math.sin(Math.PI * u);
+      const angA = Math.PI - (1 - e) * normTheta;
+      const angB = angA + Math.PI;
+      ptsA.push(new THREE.Vector3(r * Math.cos(angA), r * Math.sin(angA), z));
+      ptsB.push(new THREE.Vector3(r * Math.cos(angB), r * Math.sin(angB), z));
+    }
+
+    ptsA.push(
+      new THREE.Vector3(-0.46, -0.22, 1.88),
+      new THREE.Vector3(-0.56, -0.82, 1.88),
+      new THREE.Vector3(-0.10, -1.02, 1.88)
+    );
+    ptsB.push(
+      new THREE.Vector3(0.46, -0.22, 1.88),
+      new THREE.Vector3(0.56, -0.82, 1.88),
+      new THREE.Vector3(0.10, -1.02, 1.88)
+    );
+
+    const curveA = new THREE.CatmullRomCurve3(ptsA, false, 'centripetal', 0.5);
+    const curveB = new THREE.CatmullRomCurve3(ptsB, false, 'centripetal', 0.5);
 
     this.directWireA.geometry.dispose();
     this.directWireB.geometry.dispose();
-    this.directWireA.geometry = new THREE.TubeGeometry(curveA, 32, 0.028, 10, false);
-    this.directWireB.geometry = new THREE.TubeGeometry(curveB, 32, 0.028, 10, false);
+    this.directWireA.geometry = new THREE.TubeGeometry(curveA, 56, 0.026, 10, false);
+    this.directWireB.geometry = new THREE.TubeGeometry(curveB, 56, 0.026, 10, false);
 
     this._lastDirectTheta = thetaRad;
     this._lastDirectMulti = multiTurn;
