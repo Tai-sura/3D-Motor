@@ -20,6 +20,8 @@ export function drawCrossSectionAndTorque(canvas, state, opts) {
     circuitClosed = true,
     showBField = true,
     showForces = true,
+    flowPhase = 0,
+    animateCurrent = true,
     lang = 'zh',
   } = opts;
   const t = I18N[lang];
@@ -102,10 +104,35 @@ export function drawCrossSectionAndTorque(canvas, state, opts) {
     ctx.fillText('B', cx + (bDir > 0 ? 110 : -110), cy - 72);
   }
 
-  // External Circuit + Carbon Brushes (when hasCommutator)
+  // External Circuit + Carbon Brushes / Flexible Direct Leads
   const ringR = 36;
+  const drawBatterySymbol = (batY) => {
+    // Conventional current (+ Right red long plate, - Left dark short plate by default)
+    const rightLong = !batteryReversed;
+    ctx.strokeStyle = '#DC2626';
+    ctx.lineWidth = rightLong ? 4 : 7;
+    ctx.beginPath();
+    ctx.moveTo(cx + 14, batY - (rightLong ? 18 : 9));
+    ctx.lineTo(cx + 14, batY + (rightLong ? 18 : 9));
+    ctx.stroke();
+
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = rightLong ? 7 : 4;
+    ctx.beginPath();
+    ctx.moveTo(cx - 14, batY - (rightLong ? 9 : 18));
+    ctx.lineTo(cx - 14, batY + (rightLong ? 9 : 18));
+    ctx.stroke();
+
+    ctx.font = '700 15px "Noto Sans HK", sans-serif';
+    ctx.fillStyle = '#334155';
+    ctx.fillText(rightLong ? '-' : '+', cx - 26, batY - 14);
+    ctx.fillStyle = '#DC2626';
+    ctx.fillText(rightLong ? '+' : '-', cx + 26, batY - 14);
+  };
+
   if (hasCommutator) {
     const wireCol = state.inGap || !circuitClosed ? '#94A3B8' : '#F59E0B';
+    const batY = cy + 122;
     ctx.save();
     ctx.strokeStyle = wireCol;
     ctx.lineWidth = 4;
@@ -113,21 +140,45 @@ export function drawCrossSectionAndTorque(canvas, state, opts) {
     // Left brush -> down to battery
     ctx.moveTo(cx - ringR - 14, cy);
     ctx.lineTo(cx - 102, cy);
-    ctx.lineTo(cx - 102, cy + 122);
-    ctx.lineTo(cx - 16, cy + 122);
+    ctx.lineTo(cx - 102, batY);
+    ctx.lineTo(cx - 16, batY);
     // Right brush -> down to battery (draw open switch gap if !circuitClosed)
     ctx.moveTo(cx + ringR + 14, cy);
     ctx.lineTo(cx + 102, cy);
     if (circuitClosed) {
-      ctx.lineTo(cx + 102, cy + 122);
-      ctx.lineTo(cx + 16, cy + 122);
+      ctx.lineTo(cx + 102, batY);
+      ctx.lineTo(cx + 16, batY);
     } else {
       ctx.lineTo(cx + 102, cy + 52);
       ctx.moveTo(cx + 102, cy + 78);
-      ctx.lineTo(cx + 102, cy + 122);
-      ctx.lineTo(cx + 16, cy + 122);
+      ctx.lineTo(cx + 102, batY);
+      ctx.lineTo(cx + 16, batY);
     }
     ctx.stroke();
+
+    if (circuitClosed && !state.inGap && state.iA !== 0 && animateCurrent) {
+      ctx.save();
+      ctx.strokeStyle = '#FEF08A';
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([7, 13]);
+      // Left wire: brush -> battery (batSign > 0 moves forward along subpath)
+      ctx.lineDashOffset = -flowPhase * 20 * state.batSign;
+      ctx.beginPath();
+      ctx.moveTo(cx - ringR - 14, cy);
+      ctx.lineTo(cx - 102, cy);
+      ctx.lineTo(cx - 102, batY);
+      ctx.lineTo(cx - 16, batY);
+      ctx.stroke();
+      // Right wire: battery -> brush (batSign > 0 moves backward along subpath)
+      ctx.lineDashOffset = flowPhase * 20 * state.batSign;
+      ctx.beginPath();
+      ctx.moveTo(cx + ringR + 14, cy);
+      ctx.lineTo(cx + 102, cy);
+      ctx.lineTo(cx + 102, batY);
+      ctx.lineTo(cx + 16, batY);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     if (!circuitClosed) {
       ctx.strokeStyle = '#E11D48';
@@ -138,28 +189,7 @@ export function drawCrossSectionAndTorque(canvas, state, opts) {
       ctx.stroke();
     }
 
-    // DC Battery symbol
-    const batY = cy + 122;
-    const leftLong = !batteryReversed;
-    ctx.strokeStyle = '#DC2626';
-    ctx.lineWidth = leftLong ? 4 : 7;
-    ctx.beginPath();
-    ctx.moveTo(cx - 14, batY - (leftLong ? 18 : 9));
-    ctx.lineTo(cx - 14, batY + (leftLong ? 18 : 9));
-    ctx.stroke();
-
-    ctx.strokeStyle = '#334155';
-    ctx.lineWidth = leftLong ? 7 : 4;
-    ctx.beginPath();
-    ctx.moveTo(cx + 14, batY - (leftLong ? 9 : 18));
-    ctx.lineTo(cx + 14, batY + (leftLong ? 9 : 18));
-    ctx.stroke();
-
-    ctx.font = '700 15px "Noto Sans HK", sans-serif';
-    ctx.fillStyle = '#DC2626';
-    ctx.fillText(leftLong ? '+' : '-', cx - 26, batY - 14);
-    ctx.fillStyle = '#334155';
-    ctx.fillText(leftLong ? '-' : '+', cx + 26, batY - 14);
+    drawBatterySymbol(batY);
 
     // Carbon brushes (stationary grey blocks)
     ctx.fillStyle = '#475569';
@@ -204,6 +234,24 @@ export function drawCrossSectionAndTorque(canvas, state, opts) {
     ctx.bezierCurveTo(lxB + 42, cy + 68, cx + 96, cy + 114, cx + 16, batY);
     ctx.stroke();
 
+    if (circuitClosed && state.iA !== 0 && animateCurrent) {
+      ctx.save();
+      ctx.strokeStyle = '#FEF08A';
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([7, 13]);
+      ctx.lineDashOffset = -flowPhase * 20 * state.batSign;
+      ctx.beginPath();
+      ctx.moveTo(lxA, lyA);
+      ctx.bezierCurveTo(lxA - 42, cy + 52, cx - 96, cy + 108, cx - 16, batY);
+      ctx.stroke();
+      ctx.lineDashOffset = flowPhase * 20 * state.batSign;
+      ctx.beginPath();
+      ctx.moveTo(lxB, lyB);
+      ctx.bezierCurveTo(lxB + 42, cy + 68, cx + 96, cy + 114, cx + 16, batY);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Terminal solder dots at coil leads
     ctx.fillStyle = '#DC2626';
     ctx.beginPath();
@@ -223,27 +271,7 @@ export function drawCrossSectionAndTorque(canvas, state, opts) {
       ctx.stroke();
     }
 
-    // DC Battery symbol
-    const leftLong = !batteryReversed;
-    ctx.strokeStyle = '#DC2626';
-    ctx.lineWidth = leftLong ? 4 : 7;
-    ctx.beginPath();
-    ctx.moveTo(cx - 14, batY - (leftLong ? 18 : 9));
-    ctx.lineTo(cx - 14, batY + (leftLong ? 18 : 9));
-    ctx.stroke();
-
-    ctx.strokeStyle = '#334155';
-    ctx.lineWidth = leftLong ? 7 : 4;
-    ctx.beginPath();
-    ctx.moveTo(cx + 14, batY - (leftLong ? 9 : 18));
-    ctx.lineTo(cx + 14, batY + (leftLong ? 9 : 18));
-    ctx.stroke();
-
-    ctx.font = '700 15px "Noto Sans HK", sans-serif';
-    ctx.fillStyle = '#DC2626';
-    ctx.fillText(leftLong ? '+' : '-', cx - 26, batY - 14);
-    ctx.fillStyle = '#334155';
-    ctx.fillText(leftLong ? '-' : '+', cx + 26, batY - 14);
+    drawBatterySymbol(batY);
     ctx.restore();
   }
 

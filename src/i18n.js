@@ -47,6 +47,7 @@ export const I18N = {
     toggleCircuit: '外電路電掣 (閉合 / 斷開)',
     showB: '顯示 B 箭頭（僅隱藏圖示）',
     showF: '顯示 F 箭頭（僅隱藏圖示）',
+    toggleFlow: '流動電流動畫 (I)',
     showEye: '顯示橙色眼睛視角標記',
     ecoMode: '省電模式（停用陰影）',
     visualToggleHint: '提示：「顯示 B／F 箭頭」僅影響視覺標示；要真正令磁場或電流歸零，請用上方「磁場開關 / 外電路電掣」。',
@@ -183,6 +184,7 @@ export const I18N = {
     toggleCircuit: 'External Switch (Closed / Open)',
     showB: 'Show B Arrows (visual only)',
     showF: 'Show F Arrows (visual only)',
+    toggleFlow: 'Animate Current Flow (I)',
     showEye: 'Show Orange Eye Marker',
     ecoMode: 'Low-Power Mode (No Shadows)',
     visualToggleHint: 'Note: "Show B/F Arrows" hides visuals only; use the Magnetic Field / External Switch toggles above to set B = 0 or I = 0.',
@@ -320,8 +322,8 @@ export const PART_INFO = {
     en: { name: 'Stationary Carbon Brushes', desc: 'Conductive graphite blocks pressed against the spinning split-ring to supply current without twisting wires.' },
   },
   battery: {
-    zh: { name: '直流電源與外電路 (DC Battery & External Circuit)', desc: '提供單向直流電（金黃色導線示電流 I）。反轉電池正負極 (±) 會反轉電流 I 與磁力 F；斷開電掣則令 I = 0、F = 0。' },
-    en: { name: 'DC Battery & External Circuit', desc: 'Supplies direct current (gold wires show current I). Reversing battery polarity flips I and F; opening the switch sets I = 0, F = 0.' },
+    zh: { name: '直流電源與外電路 (DC Battery & External Circuit)', desc: '提供單向直流電（傳統電流由紅色長板 ＋ 極流出、流回深灰短板 − 極）。反轉電池正負極 (±) 會反轉電流 I 與磁力 F；斷開電掣則令 I = 0、F = 0。' },
+    en: { name: 'DC Battery & External Circuit', desc: 'Supplies DC (conventional current flows from red long + plate to dark short − plate). Reversing polarity flips I and F; opening the switch sets I = 0, F = 0.' },
   },
   forceArrow: {
     zh: { name: '磁力 F (Magnetic Force)', desc: '由弗萊明左手定則決定（紫色拇指 F）。兩邊等大反向的垂直力形成力偶 (Couple)，驅動線圈轉動。' },

@@ -48,6 +48,8 @@ const DEFAULT_STATE = {
   circuitClosed: true,
   showBField: true,
   showForces: true,
+  animateCurrent: !prefersReducedMotion,
+  flowPhase: 0,
   showEye: false,
   ecoMode: false,
   handMode: 'left', // 'none' | 'left' | 'right' | 'both'
@@ -104,6 +106,7 @@ let hemiLight = null;
 let motor = null;
 let handLeft = null;
 let handRight = null;
+let lastPhys = null;
 let needsRender = true;
 let tabHidden = document.hidden;
 
@@ -362,6 +365,7 @@ function syncScene() {
     magnetEnabled: appState.magnetEnabled,
     circuitClosed: appState.circuitClosed,
   });
+  lastPhys = phys;
 
   if (!phys.inGap) appState.gapKickActive = false;
 
@@ -377,6 +381,7 @@ function syncScene() {
       polesSwapped: appState.polesSwapped,
       magnetEnabled: appState.magnetEnabled,
       circuitClosed: appState.circuitClosed,
+      flowPhase: appState.flowPhase,
       assemblyMix: 1.0,
     });
   }
@@ -502,6 +507,8 @@ function syncScene() {
     circuitClosed: appState.circuitClosed,
     showBField: appState.showBField,
     showForces: appState.showForces,
+    flowPhase: appState.flowPhase,
+    animateCurrent: appState.animateCurrent,
     lang: appState.lang,
   });
 
@@ -740,6 +747,11 @@ document.getElementById('btnShowF').addEventListener('click', () => {
   syncToggleUI();
   syncScene();
 });
+document.getElementById('btnToggleFlow').addEventListener('click', () => {
+  appState.animateCurrent = !appState.animateCurrent;
+  syncToggleUI();
+  syncScene();
+});
 document.getElementById('btnShowEye').addEventListener('click', () => {
   appState.showEye = !appState.showEye;
   syncToggleUI();
@@ -808,6 +820,7 @@ function syncToggleUI() {
   setButtonToggleState('btnToggleCircuit', appState.circuitClosed);
   setButtonToggleState('btnShowB', appState.showBField);
   setButtonToggleState('btnShowF', appState.showForces);
+  setButtonToggleState('btnToggleFlow', appState.animateCurrent);
   setButtonToggleState('btnShowEye', appState.showEye);
   setButtonToggleState('btnEcoMode', appState.ecoMode);
 }
@@ -1061,6 +1074,35 @@ function animate(now) {
     syncScene();
   }
 
+  // Animated current flow along coil & external circuit (runs smoothly even while motor is paused!)
+  const hasActiveCurrent = Boolean(lastPhys && lastPhys.iA !== 0 && appState.circuitClosed && !lastPhys.inGap);
+  if (appState.animateCurrent && hasActiveCurrent) {
+    appState.flowPhase = (appState.flowPhase + dt * 0.55) % 1;
+    if (motor) {
+      motor.updateCurrentFlow(lastPhys, {
+        hasCommutator: appState.hasCommutator,
+        circuitClosed: appState.circuitClosed,
+        flowPhase: appState.flowPhase,
+      });
+    }
+    if (appState.activeTab === 'diagram') {
+      drawCrossSectionAndTorque(elCrossCanvas, lastPhys, {
+        hasCommutator: appState.hasCommutator,
+        multiTurn: appState.multiTurn,
+        batteryReversed: appState.batteryReversed,
+        polesSwapped: appState.polesSwapped,
+        magnetEnabled: appState.magnetEnabled,
+        circuitClosed: appState.circuitClosed,
+        showBField: appState.showBField,
+        showForces: appState.showForces,
+        flowPhase: appState.flowPhase,
+        animateCurrent: appState.animateCurrent,
+        lang: appState.lang,
+      });
+    }
+    needsRender = true;
+  }
+
   if (controls) {
     const moved = controls.update();
     if (moved) needsRender = true;
@@ -1110,5 +1152,12 @@ window.__dcMotorDebug = {
     appState.thetaDeg = normalizeDeg(deg);
     applyTranslations();
   },
-  getMotorFlags: () => (motor ? { inertiaVisible: motor.inertiaGroup.visible } : null),
+  getMotorFlags: () =>
+    motor
+      ? {
+          inertiaVisible: motor.inertiaGroup.visible,
+          coilFlowVisible: motor.coilFlowMarkers.some((m) => m.visible),
+          extFlowVisible: motor.extFlowMarkersL.some((m) => m.visible),
+        }
+      : null,
 };

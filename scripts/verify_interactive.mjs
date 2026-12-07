@@ -116,18 +116,32 @@ try {
   const curOpen = await page.$eval('#valCurrent', (el) => el.textContent);
   await page.click('#btnToggleCircuit');
 
-  // 4. Check angle consistency & inertia strictly at 90 gap (NOT 105)
+  // 4. Check angle consistency, inertia strictly at 90 gap, AND animated current flow toggle
   await page.click('[data-preset="90"]');
   const at90 = await page.evaluate(() => ({
     hud: document.getElementById('valAngle').textContent,
     slider: document.getElementById('angleNum').textContent,
     inertia: window.__dcMotorDebug.getMotorFlags()?.inertiaVisible,
+    coilFlow: window.__dcMotorDebug.getMotorFlags()?.coilFlowVisible,
+    extFlow: window.__dcMotorDebug.getMotorFlags()?.extFlowVisible,
   }));
   await page.click('[data-preset="105"]');
+  const phaseStart = await page.evaluate(() => window.__dcMotorDebug.getState().flowPhase);
+  await new Promise((r) => setTimeout(r, 250));
+  const phaseEnd = await page.evaluate(() => window.__dcMotorDebug.getState().flowPhase);
+  await page.click('#btnToggleFlow');
+  const flowBtnPressedOff = await page.$eval('#btnToggleFlow', (el) => el.getAttribute('aria-pressed'));
+  const phaseStoppedA = await page.evaluate(() => window.__dcMotorDebug.getState().flowPhase);
+  await new Promise((r) => setTimeout(r, 180));
+  const phaseStoppedB = await page.evaluate(() => window.__dcMotorDebug.getState().flowPhase);
+  await page.click('#btnToggleFlow');
+  const flowBtnPressedOn = await page.$eval('#btnToggleFlow', (el) => el.getAttribute('aria-pressed'));
   const at105 = await page.evaluate(() => ({
     hud: document.getElementById('valAngle').textContent,
     slider: document.getElementById('angleNum').textContent,
     inertia: window.__dcMotorDebug.getMotorFlags()?.inertiaVisible,
+    coilFlow: window.__dcMotorDebug.getMotorFlags()?.coilFlowVisible,
+    extFlow: window.__dcMotorDebug.getMotorFlags()?.extFlowVisible,
   }));
 
   await page.evaluate(() => window.__dcMotorDebug.setAngle(18));
@@ -198,6 +212,15 @@ try {
       at105.inertia === false,
     i18nAndPersist: enCheck.lang === 'en' && enCheck.tabDiagram.includes('Torque') && persistedLang === 'en',
     quizSummaryWorks: q5NextLabelBeforeFinish.includes('Finish') && summaryVisible === true,
+    currentFlowAnimatedAndToggle:
+      at90.coilFlow === false &&
+      at90.extFlow === false &&
+      at105.coilFlow === true &&
+      at105.extFlow === true &&
+      phaseEnd !== phaseStart &&
+      flowBtnPressedOff === 'false' &&
+      phaseStoppedA === phaseStoppedB &&
+      flowBtnPressedOn === 'true',
   };
 
   const allPassed =

@@ -365,25 +365,26 @@ export class DCMotor3D {
     this.commutatorGroup.add(this.redRing, this.blueRing);
     this.rotorGroup.add(this.commutatorGroup);
 
-    // --- Current direction chevrons inside coil sides (Side A at -coilR, Side B at +coilR) ---
-    this.chevA = [];
-    this.chevB = [];
-    const chevGeo = new THREE.ConeGeometry(0.068, 0.16, 14);
-    this.chevMat = new THREE.MeshStandardMaterial({
-      color: 0xfbbf24,
+    // --- Flowing current markers along the full rectangular coil loop ---
+    this.coilFlowCurve = singleCurve;
+    this._tmpPos = new THREE.Vector3();
+    this._tmpTan = new THREE.Vector3();
+    this._upAxis = new THREE.Vector3(0, 1, 0);
+
+    this.flowMat = new THREE.MeshStandardMaterial({
+      color: 0xfde047,
       emissive: 0xf59e0b,
-      emissiveIntensity: 0.35,
-      roughness: 0.3,
+      emissiveIntensity: 0.72,
+      roughness: 0.25,
+      metalness: 0.12,
     });
-    [-0.45, 0.45].forEach((zPos) => {
-      const cA = new THREE.Mesh(chevGeo, this.chevMat);
-      cA.position.set(-this.coilR, 0, zPos);
-      const cB = new THREE.Mesh(chevGeo, this.chevMat);
-      cB.position.set(this.coilR, 0, zPos);
-      this.rotorGroup.add(cA, cB);
-      this.chevA.push(cA);
-      this.chevB.push(cB);
-    });
+    const coilFlowGeo = new THREE.ConeGeometry(0.064, 0.165, 14);
+    this.coilFlowMarkers = [];
+    for (let i = 0; i < 10; i++) {
+      const m = new THREE.Mesh(coilFlowGeo, this.flowMat);
+      this.rotorGroup.add(m);
+      this.coilFlowMarkers.push(m);
+    }
 
     // --- Cross-section Sprites (odot / otimes / empty circle) attached in front of Side A & B ---
     this.texOdot = makeBadgeTexture('odot', '#FFFBEB', '#D97706', '#F59E0B');
@@ -435,36 +436,21 @@ export class DCMotor3D {
       metalness: 0.1,
     });
 
-    const wireL = new THREE.Mesh(
-      new THREE.TubeGeometry(
-        new THREE.CatmullRomCurve3([
-          new THREE.Vector3(-0.45, 0, 1.44),
-          new THREE.Vector3(-0.85, 0, 1.44),
-          new THREE.Vector3(-0.85, -1.02, 1.44),
-          new THREE.Vector3(-0.18, -1.02, 1.44),
-        ]),
-        48,
-        0.028,
-        10,
-        false
-      ),
-      this.extWireActiveMat
-    );
-    const wireR = new THREE.Mesh(
-      new THREE.TubeGeometry(
-        new THREE.CatmullRomCurve3([
-          new THREE.Vector3(0.45, 0, 1.44),
-          new THREE.Vector3(0.85, 0, 1.44),
-          new THREE.Vector3(0.85, -1.02, 1.44),
-          new THREE.Vector3(0.18, -1.02, 1.44),
-        ]),
-        48,
-        0.028,
-        10,
-        false
-      ),
-      this.extWireActiveMat
-    );
+    this.extCurveL = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.45, 0, 1.44),
+      new THREE.Vector3(-0.85, 0, 1.44),
+      new THREE.Vector3(-0.85, -1.02, 1.44),
+      new THREE.Vector3(-0.18, -1.02, 1.44),
+    ]);
+    this.extCurveR = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.45, 0, 1.44),
+      new THREE.Vector3(0.85, 0, 1.44),
+      new THREE.Vector3(0.85, -1.02, 1.44),
+      new THREE.Vector3(0.18, -1.02, 1.44),
+    ]);
+
+    const wireL = new THREE.Mesh(new THREE.TubeGeometry(this.extCurveL, 48, 0.028, 10, false), this.extWireActiveMat);
+    const wireR = new THREE.Mesh(new THREE.TubeGeometry(this.extCurveR, 48, 0.028, 10, false), this.extWireActiveMat);
     wireL.castShadow = true;
     wireR.castShadow = true;
     wireL.userData.partId = 'battery';
@@ -472,19 +458,31 @@ export class DCMotor3D {
     this.extWires = [wireL, wireR];
     this.brushCircuitGroup.add(wireL, wireR);
 
-    // 3D DC Battery Symbol at bottom center (y = -1.02, z = 1.44)
+    // Flowing external current markers (6 per wire, world space)
+    const extFlowGeo = new THREE.ConeGeometry(0.048, 0.135, 12);
+    this.extFlowMarkersL = [];
+    this.extFlowMarkersR = [];
+    for (let i = 0; i < 6; i++) {
+      const mL = new THREE.Mesh(extFlowGeo, this.flowMat);
+      const mR = new THREE.Mesh(extFlowGeo, this.flowMat);
+      this.group.add(mL, mR);
+      this.extFlowMarkersL.push(mL);
+      this.extFlowMarkersR.push(mR);
+    }
+
+    // 3D DC Battery Symbol at bottom center (+ Red Right, - Dark Left by default)
     this.batteryGroup = new THREE.Group();
     this.batteryGroup.position.set(0, -1.02, 1.44);
     const longPlate = new THREE.Mesh(
       new RoundedBoxGeometry(0.05, 0.42, 0.24, 2, 0.01),
       new THREE.MeshStandardMaterial({ color: 0xe53935, roughness: 0.35, metalness: 0.2 })
     );
-    longPlate.position.x = -0.10;
+    longPlate.position.x = 0.10;
     const shortPlate = new THREE.Mesh(
       new RoundedBoxGeometry(0.09, 0.22, 0.24, 2, 0.01),
       new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.4, metalness: 0.3 })
     );
-    shortPlate.position.x = 0.10;
+    shortPlate.position.x = -0.10;
     const cellGap = new THREE.Mesh(
       new THREE.BoxGeometry(0.16, 0.04, 0.04),
       new THREE.MeshStandardMaterial({ color: 0x94a3b8 })
@@ -518,12 +516,12 @@ export class DCMotor3D {
       new RoundedBoxGeometry(0.05, 0.42, 0.24, 2, 0.01),
       new THREE.MeshStandardMaterial({ color: 0xe53935, roughness: 0.35, metalness: 0.2 })
     );
-    dLongPlate.position.x = -0.10;
+    dLongPlate.position.x = 0.10;
     const dShortPlate = new THREE.Mesh(
       new RoundedBoxGeometry(0.09, 0.22, 0.24, 2, 0.01),
       new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.4, metalness: 0.3 })
     );
-    dShortPlate.position.x = 0.10;
+    dShortPlate.position.x = -0.10;
     const dCellGap = new THREE.Mesh(
       new THREE.BoxGeometry(0.16, 0.04, 0.04),
       new THREE.MeshStandardMaterial({ color: 0x94a3b8 })
@@ -599,6 +597,8 @@ export class DCMotor3D {
 
     const curveA = new THREE.CatmullRomCurve3(ptsA, false, 'centripetal', 0.5);
     const curveB = new THREE.CatmullRomCurve3(ptsB, false, 'centripetal', 0.5);
+    this.directCurveA = curveA;
+    this.directCurveB = curveB;
 
     this.directWireA.geometry.dispose();
     this.directWireB.geometry.dispose();
@@ -607,6 +607,56 @@ export class DCMotor3D {
 
     this._lastDirectTheta = thetaRad;
     this._lastDirectMulti = multiTurn;
+  }
+
+  _placeFlowMarkers(markers, curve, count, dir, phase) {
+    for (let i = 0; i < count; i++) {
+      const m = markers[i];
+      const rawU = (((i / count) + (dir > 0 ? phase : 1 - phase)) % 1 + 1) % 1;
+      const u = 0.03 + rawU * 0.94;
+      curve.getPointAt(u, this._tmpPos);
+      curve.getTangentAt(u, this._tmpTan).multiplyScalar(dir).normalize();
+      m.position.copy(this._tmpPos);
+      m.quaternion.setFromUnitVectors(this._upAxis, this._tmpTan);
+      m.visible = true;
+    }
+  }
+
+  /**
+   * Updates animated conventional-current flow markers along the coil loop & external wires.
+   * Safe to call every frame independently of full scene updates.
+   */
+  updateCurrentFlow(state, opts = {}) {
+    const { hasCommutator = true, circuitClosed = true, flowPhase = 0 } = opts;
+    const phase = ((flowPhase % 1) + 1) % 1;
+    const coilActive = state.iA !== 0;
+
+    if (!coilActive) {
+      this.coilFlowMarkers.forEach((m) => {
+        m.visible = false;
+      });
+    } else {
+      const coilDir = state.iA > 0 ? -1 : 1; // +1 odot on Side A flows curve u: 1 -> 0
+      this._placeFlowMarkers(this.coilFlowMarkers, this.coilFlowCurve, this.coilFlowMarkers.length, coilDir, phase);
+    }
+
+    const extActive = circuitClosed && !state.inGap && coilActive;
+    if (!extActive) {
+      this.extFlowMarkersL.forEach((m) => {
+        m.visible = false;
+      });
+      this.extFlowMarkersR.forEach((m) => {
+        m.visible = false;
+      });
+    } else {
+      const curveL = hasCommutator ? this.extCurveL : this.directCurveA;
+      const curveR = hasCommutator ? this.extCurveR : this.directCurveB;
+      // Default batSign=+1 (+ Right, - Left): Right flows battery->brush (u: 1->0), Left flows brush->battery (u: 0->1)
+      const dirL = state.batSign > 0 ? 1 : -1;
+      const dirR = state.batSign > 0 ? -1 : 1;
+      this._placeFlowMarkers(this.extFlowMarkersL, curveL, this.extFlowMarkersL.length, dirL, phase);
+      this._placeFlowMarkers(this.extFlowMarkersR, curveR, this.extFlowMarkersR.length, dirR, phase);
+    }
   }
 
   _buildVectorsAndCues() {
@@ -734,14 +784,11 @@ export class DCMotor3D {
       this._updateDirectLeads(state.thetaRad, multiTurn);
     }
 
-    // 5. Current chevrons along Side A (-X) & Side B (+X) in rotor local space
-    this.chevA.forEach((c) => {
-      c.visible = state.iA !== 0;
-      c.rotation.x = state.iA > 0 ? Math.PI / 2 : -Math.PI / 2; // +Z = odot, -Z = otimes
-    });
-    this.chevB.forEach((c) => {
-      c.visible = state.iB !== 0;
-      c.rotation.x = state.iB > 0 ? Math.PI / 2 : -Math.PI / 2;
+    // 5. Flowing current markers along coil loop & external circuit
+    this.updateCurrentFlow(state, {
+      hasCommutator,
+      circuitClosed,
+      flowPhase: opts.flowPhase ?? 0,
     });
 
     // 6. World positions of Side A & Side B front cross-sections
