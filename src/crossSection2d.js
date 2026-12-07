@@ -1,4 +1,5 @@
 import { I18N } from './i18n.js';
+import { computeMotorState } from './motorPhysics.js';
 
 /**
  * Draws the synchronized 2D textbook cross-section diagram (N/S poles, B arrows,
@@ -10,7 +11,17 @@ export function drawCrossSectionAndTorque(canvas, state, opts) {
   const ctx = canvas.getContext('2d');
   const W = canvas.width;
   const H = canvas.height;
-  const { hasCommutator, multiTurn, batteryReversed, polesSwapped, lang = 'zh' } = opts;
+  const {
+    hasCommutator,
+    multiTurn,
+    batteryReversed,
+    polesSwapped,
+    magnetEnabled = true,
+    circuitClosed = true,
+    showBField = true,
+    showForces = true,
+    lang = 'zh',
+  } = opts;
   const t = I18N[lang];
 
   ctx.clearRect(0, 0, W, H);
@@ -30,19 +41,24 @@ export function drawCrossSectionAndTorque(canvas, state, opts) {
   const drawPole = (x, label) => {
     const isN = label === 'N';
     ctx.save();
-    ctx.fillStyle = isN ? '#DC2626' : '#FFFFFF';
-    ctx.strokeStyle = isN ? '#991B1B' : '#334155';
+    if (!magnetEnabled) {
+      ctx.fillStyle = '#CBD5E1';
+      ctx.strokeStyle = '#64748B';
+    } else {
+      ctx.fillStyle = isN ? '#DC2626' : '#FFFFFF';
+      ctx.strokeStyle = isN ? '#991B1B' : '#334155';
+    }
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.roundRect(x - 24, cy - 86, 48, 172, 6);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = isN ? '#FFFFFF' : '#1E3A8A';
+    ctx.fillStyle = !magnetEnabled ? '#475569' : isN ? '#FFFFFF' : '#1E3A8A';
     ctx.font = '800 34px "Noto Sans HK", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(label, x, cy + 2);
+    ctx.fillText(magnetEnabled ? label : 'OFF', x, cy + 2);
     ctx.restore();
   };
   drawPole(cx - 178, leftPole);
@@ -71,16 +87,25 @@ export function drawCrossSectionAndTorque(canvas, state, opts) {
     ctx.restore();
   };
 
-  drawArrow2D(cx - 125 * bDir, cy - 58, cx + 125 * bDir, cy - 58, '#0284C7', 3.5, 11);
-  ctx.fillStyle = '#0284C7';
-  ctx.font = 'italic 700 22px "Noto Serif HK", serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('B', cx + (bDir > 0 ? 110 : -110), cy - 72);
+  if (!magnetEnabled) {
+    ctx.save();
+    ctx.fillStyle = '#64748B';
+    ctx.font = '700 15px "Noto Sans HK", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('B = 0', cx, cy - 64);
+    ctx.restore();
+  } else if (showBField && bDir !== 0) {
+    drawArrow2D(cx - 125 * bDir, cy - 58, cx + 125 * bDir, cy - 58, '#0284C7', 3.5, 11);
+    ctx.fillStyle = '#0284C7';
+    ctx.font = 'italic 700 22px "Noto Serif HK", serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('B', cx + (bDir > 0 ? 110 : -110), cy - 72);
+  }
 
   // External Circuit + Carbon Brushes (when hasCommutator)
   const ringR = 36;
   if (hasCommutator) {
-    const wireCol = state.inGap ? '#94A3B8' : '#F59E0B';
+    const wireCol = state.inGap || !circuitClosed ? '#94A3B8' : '#F59E0B';
     ctx.save();
     ctx.strokeStyle = wireCol;
     ctx.lineWidth = 4;
@@ -90,12 +115,28 @@ export function drawCrossSectionAndTorque(canvas, state, opts) {
     ctx.lineTo(cx - 102, cy);
     ctx.lineTo(cx - 102, cy + 122);
     ctx.lineTo(cx - 16, cy + 122);
-    // Right brush -> down to battery
+    // Right brush -> down to battery (draw open switch gap if !circuitClosed)
     ctx.moveTo(cx + ringR + 14, cy);
     ctx.lineTo(cx + 102, cy);
-    ctx.lineTo(cx + 102, cy + 122);
-    ctx.lineTo(cx + 16, cy + 122);
+    if (circuitClosed) {
+      ctx.lineTo(cx + 102, cy + 122);
+      ctx.lineTo(cx + 16, cy + 122);
+    } else {
+      ctx.lineTo(cx + 102, cy + 52);
+      ctx.moveTo(cx + 102, cy + 78);
+      ctx.lineTo(cx + 102, cy + 122);
+      ctx.lineTo(cx + 16, cy + 122);
+    }
     ctx.stroke();
+
+    if (!circuitClosed) {
+      ctx.strokeStyle = '#E11D48';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(cx + 102, cy + 78);
+      ctx.lineTo(cx + 120, cy + 55);
+      ctx.stroke();
+    }
 
     // DC Battery symbol
     const batY = cy + 122;
@@ -205,7 +246,7 @@ export function drawCrossSectionAndTorque(canvas, state, opts) {
     }
 
     // Purple Force Arrow F (world UP = -Y on screen, DOWN = +Y)
-    if (forceDirY !== 0) {
+    if (showForces && forceDirY !== 0) {
       const fLen = multiTurn ? 62 : 50;
       const yEnd = wy - forceDirY * fLen;
       drawArrow2D(wx, wy, wx, yEnd, '#7C3AED', 4.5, 11);
@@ -219,41 +260,56 @@ export function drawCrossSectionAndTorque(canvas, state, opts) {
   drawWireBundle(xA, yA, state.iA, state.fAy, hasCommutator ? '#DC2626' : '#D97706');
   drawWireBundle(xB, yB, state.iB, state.fBy, hasCommutator ? '#0284C7' : '#D97706');
 
-  // Pink Inertia indicator near vertical 90° / 270°
-  if (state.nearDeadSpot) {
+  // Pink Inertia indicator strictly in gap (I = 0)
+  if (state.inGap) {
     ctx.save();
     ctx.fillStyle = 'rgba(244, 114, 182, 0.22)';
     ctx.strokeStyle = '#DB2777';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.roundRect(cx - 86, cy - rCoil - 46, 172, 30, 15);
+    ctx.roundRect(cx - 98, cy - rCoil - 46, 196, 30, 15);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#9D174D';
-    ctx.font = '700 15px "Noto Sans HK", sans-serif';
+    ctx.font = '700 14px "Noto Sans HK", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('⇒ Inertia (慣性)', cx, cy - rCoil - 31);
+    ctx.fillText(t.inertiaBadge, cx, cy - rCoil - 31);
     ctx.restore();
   }
 
   // =========================================================================
-  // 2. LOWER PANEL: Live Torque tau(theta) Waveform Graph (0°..360°)
+  // 2. LOWER PANEL: Live Torque tau(theta) Waveform Graph (0°..360°, ±4 rel.)
   // =========================================================================
   const gx = 54;
   const gy = H * 0.72;
   const gw = W - 82;
-  const gh = H * 0.21;
-  const midY = gy + gh / 2;
+  const gh = H * 0.215;
+  const midY = gy + gh * 0.57;
+  const maxTau = 4.2;
+  const amp = (gh * 0.34) / maxTau;
 
   ctx.save();
   ctx.fillStyle = '#FFFFFF';
   ctx.strokeStyle = '#E2E8F0';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.roundRect(gx - 12, gy - 14, gw + 24, gh + 36, 10);
+  ctx.roundRect(gx - 12, gy - 16, gw + 24, gh + 38, 10);
   ctx.fill();
   ctx.stroke();
+
+  // Horizontal dashed guides for ±1 and ±4 relative torque
+  ctx.strokeStyle = '#E2E8F0';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 4]);
+  for (const lvl of [4, 1, -1, -4]) {
+    const yLvl = midY - lvl * amp;
+    ctx.beginPath();
+    ctx.moveTo(gx, yLvl);
+    ctx.lineTo(gx + gw, yLvl);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
 
   // Axes
   ctx.strokeStyle = '#94A3B8';
@@ -261,14 +317,21 @@ export function drawCrossSectionAndTorque(canvas, state, opts) {
   ctx.beginPath();
   ctx.moveTo(gx, midY);
   ctx.lineTo(gx + gw, midY);
-  ctx.moveTo(gx, gy);
+  ctx.moveTo(gx, gy + 14);
   ctx.lineTo(gx, gy + gh);
   ctx.stroke();
+
+  ctx.fillStyle = '#64748B';
+  ctx.font = '600 10px "Noto Sans HK", sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText('+4', gx - 4, midY - 4 * amp + 3);
+  ctx.fillText('0', gx - 4, midY + 3);
+  ctx.fillText('-4', gx - 4, midY + 4 * amp + 3);
 
   ctx.fillStyle = '#475569';
   ctx.font = '700 13px "Noto Sans HK", sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText(t.torqueTitle, gx + 6, gy + 4);
+  ctx.fillText(t.torqueTitle, gx + 4, gy);
   ctx.fillStyle = '#64748B';
   ctx.textAlign = 'right';
   ctx.fillText('0°', gx + 14, gy + gh + 14);
@@ -277,21 +340,24 @@ export function drawCrossSectionAndTorque(canvas, state, opts) {
   ctx.fillText('270°', gx + gw * 0.75, gy + gh + 14);
   ctx.fillText('360°', gx + gw, gy + gh + 14);
 
-  // Waveform curve
-  const amp = (gh * 0.36) / (multiTurn ? 1.45 : 1.0);
-  ctx.strokeStyle = hasCommutator ? '#059669' : '#DC2626';
+  // Waveform curve using exact physics computeMotorState (4x turns proportionality)
+  ctx.strokeStyle = !magnetEnabled || !circuitClosed ? '#94A3B8' : hasCommutator ? '#059669' : '#DC2626';
   ctx.lineWidth = 3;
   ctx.beginPath();
   for (let i = 0; i <= 180; i++) {
     const deg = i * 2;
     const rad = (deg * Math.PI) / 180;
-    const cos = Math.cos(rad);
-    const inG = hasCommutator && (Math.abs(deg - 90) < 9 || Math.abs(deg - 270) < 9);
-    let fSign = (batteryReversed ? -1 : 1) * (polesSwapped ? -1 : 1);
-    if (hasCommutator && cos < 0) fSign = -fSign;
-    const tau = inG ? 0 : cos * fSign * (multiTurn ? 1.45 : 1.0);
+    const pt = computeMotorState({
+      thetaRad: rad,
+      hasCommutator,
+      multiTurn,
+      batteryReversed,
+      polesSwapped,
+      magnetEnabled,
+      circuitClosed,
+    });
     const px = gx + (deg / 360) * gw;
-    const py = midY - tau * amp;
+    const py = midY - pt.torqueCW * amp;
     if (i === 0) ctx.moveTo(px, py);
     else ctx.lineTo(px, py);
   }
@@ -300,7 +366,8 @@ export function drawCrossSectionAndTorque(canvas, state, opts) {
   // Moving dot at current normAngle
   const curX = gx + (state.deg / 360) * gw;
   const curY = midY - state.torqueCW * amp;
-  ctx.fillStyle = state.inGap ? '#64748B' : state.torqueCW * state.batSign * state.bDir >= 0 ? '#7C3AED' : '#DC2626';
+  const isDrivingSameWay = state.torqueCW * state.batSign * state.bDir >= 0;
+  ctx.fillStyle = state.openCircuit || !magnetEnabled ? '#64748B' : isDrivingSameWay ? '#7C3AED' : '#DC2626';
   ctx.beginPath();
   ctx.arc(curX, curY, 6.5, 0, Math.PI * 2);
   ctx.fill();

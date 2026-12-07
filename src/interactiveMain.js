@@ -3,557 +3,1111 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { computeMotorState } from './motorPhysics.js';
 import { DCMotor3D } from './motorScene3d.js';
-import { createFlemingLeftHandRig, loadFlemingLeftHandTemplate, FlemingLeftHandRig } from './flemingHand.js';
+import { loadFlemingLeftHandTemplate, FlemingLeftHandRig } from './flemingHand.js';
 import { drawCrossSectionAndTorque } from './crossSection2d.js';
 import { I18N, PART_INFO, QUIZ_QUESTIONS } from './i18n.js';
 
-// =========================================================================
-// State
-// =========================================================================
-const appState = {
-  lang: 'zh',
-  hasCommutator: true,
-  multiTurn: true,
-  playing: false,
-  slowMo: false,
+const STORAGE_LANG_KEY = 'dc-motor-lab-lang';
+const STORAGE_QUIZ_KEY = 'dc-motor-lab-quiz';
+const prefersReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+const isCaptureMode = new URLSearchParams(window.location.search).get('capture') === '1';
+
+function readSavedLang() {
+  try {
+    const saved = localStorage.getItem(STORAGE_LANG_KEY);
+    return saved === 'en' || saved === 'zh' ? saved : 'zh';
+  } catch {
+    return 'zh';
+  }
+}
+
+function readSavedQuiz() {
+  try {
+    const raw = localStorage.getItem(STORAGE_QUIZ_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+const DEFAULT_STATE = {
+  lang: readSavedLang(),
+  activeTab: 'controls',
   thetaDeg: 18,
   omegaDegPerSec: 0,
+  playing: false,
+  speedScale: 0.5,
+  hasCommutator: true,
+  multiTurn: true,
   batteryReversed: false,
   polesSwapped: false,
+  magnetEnabled: true,
+  circuitClosed: true,
   showBField: true,
   showForces: true,
   showEye: false,
+  ecoMode: false,
   handMode: 'left', // 'none' | 'left' | 'right' | 'both'
-  activeTab: 'controls',
-  quizIndex: 0,
-  quizScore: 0,
-  quizAnswered: new Array(QUIZ_QUESTIONS.length).fill(null),
-  selectedPartId: null,
+  selectedPart: null,
+  currentView: '3d', // '3d' | 'eye' | 'commutator'
+  tipDismissed: false,
+  gapKickActive: false,
 };
 
-// =========================================================================
-// Three.js Scene & OrbitControls
-// =========================================================================
-const viewportEl = document.getElementById('viewport');
-const canvas3d = document.getElementById('canvas3d');
+const savedQuiz = readSavedQuiz();
+const appState = {
+  ...DEFAULT_STATE,
+  quizQueue: Array.isArray(savedQuiz?.quizQueue) && savedQuiz.quizQueue.length
+    ? savedQuiz.quizQueue
+    : QUIZ_QUESTIONS.map((_, i) => i),
+  quizCursor: Number.isInteger(savedQuiz?.quizCursor) ? savedQuiz.quizCursor : 0,
+  quizAnswers: savedQuiz?.quizAnswers && typeof savedQuiz.quizAnswers === 'object' ? savedQuiz.quizAnswers : {},
+  quizShowSummary: Boolean(savedQuiz?.quizShowSummary),
+  quizAutoSync: savedQuiz?.quizAutoSync !== false,
+};
 
-const renderer = new THREE.WebGLRenderer({
-  canvas: canvas3d,
-  antialias: true,
-  preserveDrawingBuffer: true,
-  powerPreference: 'high-performance',
-});
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.08;
-renderer.outputColorSpace = THREE.SRGBColorSpace;
-
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0f172a);
-const pmrem = new THREE.PMREMGenerator(renderer);
-scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.45;
-pmrem.dispose();
-
-const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 80);
-camera.position.set(3.4, 2.2, 6.2);
-
-const controls = new OrbitControls(camera, canvas3d);
-controls.enableDamping = true;
-controls.dampingFactor = 0.08;
-controls.minDistance = 2.0;
-controls.maxDistance = 16.0;
-controls.target.set(0, 0.1, 0.2);
-
-const hemi = new THREE.HemisphereLight(0xfff8ee, 0x334155, 1.05);
-const key = new THREE.DirectionalLight(0xfff7ed, 2.0);
-key.position.set(4.5, 7.0, 6.0);
-key.castShadow = true;
-key.shadow.mapSize.set(1024, 1024);
-key.shadow.bias = -0.0003;
-const rim = new THREE.DirectionalLight(0x93c5fd, 0.9);
-rim.position.set(-4.5, 3.0, -4.5);
-scene.add(hemi, key, rim);
-
-const floor = new THREE.Mesh(
-  new THREE.PlaneGeometry(24, 24),
-  new THREE.MeshStandardMaterial({ color: 0x162033, roughness: 0.88, metalness: 0.05 })
-);
-floor.rotation.x = -Math.PI / 2;
-floor.position.y = -1.65;
-floor.receiveShadow = true;
-scene.add(floor);
-
-const motor = new DCMotor3D();
-scene.add(motor.group);
-
-let handLeft = null;
-let handRight = null;
-
-// Smooth camera flight helper
-let camFlight = null;
-function flyCameraTo(pos, target) {
-  camFlight = {
-    t: 0,
-    dur: 0.55,
-    fromPos: camera.position.clone(),
-    toPos: new THREE.Vector3(...pos),
-    fromTarget: controls.target.clone(),
-    toTarget: new THREE.Vector3(...target),
-  };
+function saveQuizState() {
+  try {
+    localStorage.setItem(
+      STORAGE_QUIZ_KEY,
+      JSON.stringify({
+        quizQueue: appState.quizQueue,
+        quizCursor: appState.quizCursor,
+        quizAnswers: appState.quizAnswers,
+        quizShowSummary: appState.quizShowSummary,
+        quizAutoSync: appState.quizAutoSync,
+      })
+    );
+  } catch {
+    // ignore storage failures in private browsing
+  }
 }
 
-// Raycaster for 3D Part Inspector
+// ============================================================================
+// 1. THREE.JS INTERACTIVE VIEWPORT SETUP (WITH WEBGL FALLBACK + DEMAND RENDER)
+// ============================================================================
+const viewport = document.getElementById('viewport');
+const canvas3d = document.getElementById('canvas3d');
+const webglFallback = document.getElementById('webglFallback');
+
+let webglAvailable = true;
+let renderer = null;
+let scene = null;
+let camera = null;
+let controls = null;
+let keyLight = null;
+let rimLight = null;
+let hemiLight = null;
+let motor = null;
+let handLeft = null;
+let handRight = null;
+let needsRender = true;
+let tabHidden = document.hidden;
+
+function markDirty() {
+  needsRender = true;
+}
+
+try {
+  renderer = new THREE.WebGLRenderer({
+    canvas: canvas3d,
+    antialias: true,
+    powerPreference: 'high-performance',
+    preserveDrawingBuffer: isCaptureMode,
+  });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.08;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x111926);
+
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environmentIntensity = 0.45;
+  pmrem.dispose();
+
+  camera = new THREE.PerspectiveCamera(40, 1, 0.1, 80);
+  camera.position.set(2.4, 2.35, 5.1);
+
+  controls = new OrbitControls(camera, canvas3d);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.07;
+  controls.target.set(0, 0.1, 0.15);
+  controls.minDistance = 2.0;
+  controls.maxDistance = 12.0;
+  controls.maxPolarAngle = Math.PI * 0.85;
+  controls.addEventListener('change', markDirty);
+
+  hemiLight = new THREE.HemisphereLight(0xfff8ee, 0x334155, 0.95);
+  keyLight = new THREE.DirectionalLight(0xfff7ed, 2.1);
+  keyLight.position.set(4.2, 6.2, 5.8);
+  keyLight.castShadow = true;
+  keyLight.shadow.mapSize.set(1024, 1024);
+  keyLight.shadow.camera.left = -4;
+  keyLight.shadow.camera.right = 4;
+  keyLight.shadow.camera.top = 4;
+  keyLight.shadow.camera.bottom = -4;
+  rimLight = new THREE.DirectionalLight(0x93c5fd, 0.9);
+  rimLight.position.set(-4.5, 3.0, -4.0);
+  scene.add(hemiLight, keyLight, rimLight);
+
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(36, 36),
+    new THREE.MeshStandardMaterial({ color: 0x161f2e, roughness: 0.86, metalness: 0.04 })
+  );
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = -1.65;
+  floor.receiveShadow = true;
+  scene.add(floor);
+
+  motor = new DCMotor3D();
+  scene.add(motor.group);
+} catch (err) {
+  console.warn('WebGL unavailable, falling back to 2D diagram mode:', err);
+  webglAvailable = false;
+  canvas3d.classList.add('hidden');
+  webglFallback.classList.remove('hidden');
+  appState.activeTab = 'diagram';
+}
+
+// ============================================================================
+// 2. CAMERA PRESETS & SMOOTH FLY-TO
+// ============================================================================
+const camAnim = {
+  active: false,
+  startPos: new THREE.Vector3(),
+  endPos: new THREE.Vector3(),
+  startTarget: new THREE.Vector3(),
+  endTarget: new THREE.Vector3(),
+  t: 0,
+};
+
+function flyToCamera(pos, target, viewKey = null) {
+  if (viewKey) appState.currentView = viewKey;
+  updateClickTipVisibility();
+  if (!webglAvailable || !camera || !controls) return;
+  if (prefersReducedMotion) {
+    camera.position.set(pos[0], pos[1], pos[2]);
+    controls.target.set(target[0], target[1], target[2]);
+    controls.update();
+    camAnim.active = false;
+    markDirty();
+    return;
+  }
+  camAnim.active = true;
+  camAnim.startPos.copy(camera.position);
+  camAnim.endPos.set(pos[0], pos[1], pos[2]);
+  camAnim.startTarget.copy(controls.target);
+  camAnim.endTarget.set(target[0], target[1], target[2]);
+  camAnim.t = 0;
+  markDirty();
+}
+
+const VIEW_PRESETS = {
+  '3d': { pos: [2.4, 2.35, 5.1], target: [0, 0.1, 0.15] },
+  eye: { pos: [0, 0.05, 6.2], target: [0, 0.05, 0] },
+  commutator: { pos: [0.65, 0.52, 2.95], target: [0, -0.05, 1.44] },
+};
+
+// ============================================================================
+// 3. CLICK-TO-INSPECT RAYCASTER (VISIBLE-ONLY + FOREGROUND PRIORITY)
+// ============================================================================
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
-let pointerDownPos = { x: 0, y: 0 };
+let downPos = { x: 0, y: 0 };
+
+const PRIORITY_PARTS = new Set(['brushes', 'gap', 'commutatorRed', 'commutatorBlue', 'battery', 'forceArrow', 'bField', 'coil']);
+
+function pickBestHit(hits) {
+  if (!hits.length) return null;
+  const minDist = hits[0].distance;
+  for (const h of hits) {
+    if (h.distance - minDist > 0.45) break;
+    const pid = h.object.userData?.partId;
+    if (pid && PRIORITY_PARTS.has(pid)) return pid;
+  }
+  return hits[0].object.userData?.partId || null;
+}
 
 canvas3d.addEventListener('pointerdown', (e) => {
-  pointerDownPos = { x: e.clientX, y: e.clientY };
+  downPos = { x: e.clientX, y: e.clientY };
 });
 
 canvas3d.addEventListener('pointerup', (e) => {
-  const dx = e.clientX - pointerDownPos.x;
-  const dy = e.clientY - pointerDownPos.y;
-  if (dx * dx + dy * dy > 25) return; // ignore orbit drag
+  if (!webglAvailable || !motor || !camera) return;
+  const moveDist = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
+  if (moveDist > 6) return;
 
   const rect = canvas3d.getBoundingClientRect();
   pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
   pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
   raycaster.setFromCamera(pointer, camera);
-  const hits = raycaster.intersectObjects(motor.clickableMeshes, false);
+
+  const visibleMeshes = motor.getVisibleClickableMeshes();
+  const hits = raycaster.intersectObjects(visibleMeshes, false);
   if (hits.length > 0) {
-    const pid = hits[0].object.userData.partId;
-    if (pid && PART_INFO[pid]) {
-      appState.selectedPartId = pid;
-      renderInspector();
-    }
+    const partId = pickBestHit(hits);
+    if (partId) showPartInspector(partId);
   }
 });
 
-function handleResize() {
-  const w = Math.max(200, viewportEl.clientWidth);
-  const h = Math.max(200, viewportEl.clientHeight);
-  camera.aspect = w / h;
-  camera.updateProjectionMatrix();
-  renderer.setSize(w, h, false);
+// ============================================================================
+// 4. DOM REFS & UI HELPERS
+// ============================================================================
+const elAngleVal = document.getElementById('valAngle');
+const elTorqueVal = document.getElementById('valTorque');
+const elCurrentVal = document.getElementById('valCurrent');
+const elStatusBox = document.getElementById('liveStatusBox');
+const elFormulaCond = document.getElementById('formulaCondBox');
+const elAngleSlider = document.getElementById('angleSlider');
+const elAngleNum = document.getElementById('angleNum');
+const elCrossCanvas = document.getElementById('crossSectionCanvas');
+const elInspector = document.getElementById('partInspector');
+const elPartPicker = document.getElementById('partPicker');
+const elClickTipBox = document.getElementById('clickTipBox');
+const elGlossaryTable = document.getElementById('glossaryTable');
+
+const PART_PICKER_ORDER = [
+  'magnetN',
+  'magnetS',
+  'magnetYoke',
+  'bField',
+  'coil',
+  'forceArrow',
+  'commutatorRed',
+  'commutatorBlue',
+  'gap',
+  'brushes',
+  'battery',
+];
+
+function getInspectorInfo(partId) {
+  const key = partId === 'coil' && !appState.multiTurn ? 'coilSingle' : partId;
+  return PART_INFO[key]?.[appState.lang] || null;
 }
-window.addEventListener('resize', handleResize);
-handleResize();
 
-// =========================================================================
-// Sync Physics, 3D Hands & 2D Cross-Section
-// =========================================================================
-const csCanvas = document.getElementById('crossSectionCanvas');
+function showPartInspector(partId) {
+  appState.selectedPart = partId;
+  const info = getInspectorInfo(partId);
+  if (!info) return;
+  document.getElementById('partName').textContent = info.name;
+  document.getElementById('partDesc').textContent = info.desc;
+  elInspector.classList.remove('hidden');
+  elPartPicker.value = partId;
+}
 
-function getCurrentPhysics() {
+function populatePartPicker() {
+  const t = I18N[appState.lang];
+  const prev = elPartPicker.value;
+  elPartPicker.innerHTML = '';
+  const placeholder = document.createElement('option');
+  placeholder.value = '';
+  placeholder.textContent = t.partPickerPlaceholder;
+  elPartPicker.appendChild(placeholder);
+  for (const pid of PART_PICKER_ORDER) {
+    const info = getInspectorInfo(pid);
+    if (!info) continue;
+    const opt = document.createElement('option');
+    opt.value = pid;
+    opt.textContent = info.name;
+    elPartPicker.appendChild(opt);
+  }
+  elPartPicker.value = appState.selectedPart || prev || '';
+}
+
+function populateGlossary() {
+  const t = I18N[appState.lang];
+  elGlossaryTable.innerHTML = '';
+  for (const [zhTerm, enTerm, def] of t.glossaryRows) {
+    const tr = document.createElement('tr');
+    const td1 = document.createElement('td');
+    td1.textContent = zhTerm;
+    const td2 = document.createElement('td');
+    td2.textContent = enTerm;
+    const td3 = document.createElement('td');
+    td3.textContent = def;
+    tr.append(td1, td2, td3);
+    elGlossaryTable.appendChild(tr);
+  }
+}
+
+function updateClickTipVisibility() {
+  const hide = appState.tipDismissed || appState.currentView === 'commutator';
+  elClickTipBox.classList.toggle('hidden', hide);
+}
+
+// ============================================================================
+// 5. SYNCHRONIZED PHYSICS -> 3D -> HANDS -> HUD -> 2D DIAGRAM
+// ============================================================================
+function normalizeDeg(deg) {
+  const d = Math.round(((deg % 360) + 360) % 360);
+  return d === 360 ? 0 : d;
+}
+
+function syncScene() {
   const thetaRad = (appState.thetaDeg * Math.PI) / 180;
-  return computeMotorState({
+  const phys = computeMotorState({
     thetaRad,
     hasCommutator: appState.hasCommutator,
     multiTurn: appState.multiTurn,
     batteryReversed: appState.batteryReversed,
     polesSwapped: appState.polesSwapped,
+    magnetEnabled: appState.magnetEnabled,
+    circuitClosed: appState.circuitClosed,
   });
-}
 
-function updateHands(phys) {
-  if (!handLeft || !handRight) return;
+  if (!phys.inGap) appState.gapKickActive = false;
 
-  const bVec = new THREE.Vector3(phys.bDir, 0, 0);
-  // Left wire current & force (wire on Left side of motor: cosT >= 0 uses Side A, else Side B)
-  const cosT = Math.cos(phys.thetaRad);
-  const leftI = cosT >= 0 ? phys.iA : phys.iB;
-  const leftF = cosT >= 0 ? phys.fAy : phys.fBy;
-  const rightI = cosT >= 0 ? phys.iB : phys.iA;
-  const rightF = cosT >= 0 ? phys.fBy : phys.fAy;
+  if (webglAvailable && motor) {
+    motor.applyState(phys, {
+      hasCommutator: appState.hasCommutator,
+      multiTurn: appState.multiTurn,
+      showForces: appState.showForces,
+      showBField: appState.showBField,
+      showEye: appState.showEye,
+      showInertia: phys.inGap,
+      batteryReversed: appState.batteryReversed,
+      polesSwapped: appState.polesSwapped,
+      magnetEnabled: appState.magnetEnabled,
+      circuitClosed: appState.circuitClosed,
+      assemblyMix: 1.0,
+    });
+  }
 
-  const applyOneHand = (rig, xPos, iSign, fSign, visible) => {
-    if (!visible) {
-      rig.group.visible = false;
-      return;
+  // Sync Realistic Left Hands
+  const xA = -0.78 * Math.cos(thetaRad);
+  const yA = 0.78 * Math.sin(thetaRad);
+  const xB = -xA;
+  const yB = -yA;
+  const bVec = new THREE.Vector3(appState.polesSwapped ? -1 : 1, 0, 0);
+
+  if (handLeft) {
+    const showL =
+      (appState.handMode === 'left' || appState.handMode === 'both') &&
+      appState.magnetEnabled &&
+      appState.circuitClosed &&
+      phys.iA !== 0 &&
+      phys.fAy !== 0;
+    handLeft.group.visible = showL;
+    if (showL) {
+      handLeft.group.position.set(xA - 0.16, yA, 1.56);
+      handLeft.group.scale.setScalar(0.92);
+      handLeft.orientTo(
+        bVec,
+        new THREE.Vector3(0, 0, phys.iA > 0 ? 1 : -1),
+        new THREE.Vector3(0, phys.fAy > 0 ? 1 : -1, 0)
+      );
+      handLeft.setVectorsVisible({
+        B: appState.showBField && appState.magnetEnabled,
+        F: appState.showForces,
+        I: appState.circuitClosed && phys.iA !== 0,
+      });
     }
-    rig.group.visible = true;
-    rig.group.scale.setScalar(1.35);
-    rig.group.position.set(xPos, -0.95, 1.95);
-    if (iSign === 0) {
-      // Open circuit: show only B field arrow on hand
-      rig.setVectorsVisible({ F: false, B: true, I: false });
-      rig.orientTo(bVec, new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0));
+  }
+  if (handRight) {
+    const showR =
+      (appState.handMode === 'right' || appState.handMode === 'both') &&
+      appState.magnetEnabled &&
+      appState.circuitClosed &&
+      phys.iB !== 0 &&
+      phys.fBy !== 0;
+    handRight.group.visible = showR;
+    if (showR) {
+      handRight.group.position.set(xB + 0.16, yB, 1.56);
+      handRight.group.scale.setScalar(0.92);
+      handRight.orientTo(
+        bVec,
+        new THREE.Vector3(0, 0, phys.iB > 0 ? 1 : -1),
+        new THREE.Vector3(0, phys.fBy > 0 ? 1 : -1, 0)
+      );
+      handRight.setVectorsVisible({
+        B: appState.showBField && appState.magnetEnabled,
+        F: appState.showForces,
+        I: appState.circuitClosed && phys.iB !== 0,
+      });
+    }
+  }
+
+  // Update HUD Telemetry (strictly unified 0..359 deg + localized labels & relative unit)
+  const t = I18N[appState.lang];
+  const dispDeg = normalizeDeg(appState.thetaDeg);
+  elAngleVal.textContent = `${dispDeg}°`;
+  elAngleSlider.value = String(dispDeg);
+  elAngleNum.textContent = `${dispDeg}°`;
+
+  const signStr = phys.torqueCW > 0.01 ? '+' : phys.torqueCW < -0.01 ? '-' : '';
+  elTorqueVal.textContent = `${signStr}${phys.torqueMag.toFixed(2)} ${t.torqueUnit}`;
+
+  if (!appState.circuitClosed) {
+    elCurrentVal.textContent = t.hudSwitchOpen;
+  } else if (phys.inGap) {
+    elCurrentVal.textContent = t.hudGapOpen;
+  } else {
+    elCurrentVal.textContent = phys.iA > 0 ? t.hudCurrentAOutBIn : t.hudCurrentAInBOut;
+  }
+
+  // Update Live Status Banner & Formula Condition
+  if (!appState.magnetEnabled) {
+    elStatusBox.className = 'status-banner status-off';
+    elStatusBox.textContent = t.statusNoB;
+    elFormulaCond.className = 'formula-cond warn';
+    elFormulaCond.textContent = t.formulaCondNoB;
+  } else if (!appState.circuitClosed) {
+    elStatusBox.className = 'status-banner status-off';
+    elStatusBox.textContent = t.statusCircuitOpen;
+    elFormulaCond.className = 'formula-cond warn';
+    elFormulaCond.textContent = t.formulaCondSwitchOpen;
+  } else if (phys.inGap) {
+    elStatusBox.className = 'status-banner status-gap';
+    elStatusBox.textContent = appState.gapKickActive ? `${t.statusGap} ${t.statusGapKickNote}` : t.statusGap;
+    elFormulaCond.className = 'formula-cond warn';
+    elFormulaCond.textContent = t.formulaCondGap;
+  } else if (!appState.hasCommutator && Math.cos(thetaRad) < 0) {
+    elStatusBox.className = 'status-banner status-err';
+    elStatusBox.textContent = t.statusBrake;
+    elFormulaCond.className = 'formula-cond';
+    elFormulaCond.textContent = t.formulaCondActive;
+  } else if (phys.swapped) {
+    elStatusBox.className = 'status-banner status-swap';
+    elStatusBox.textContent = t.statusSwapped;
+    elFormulaCond.className = 'formula-cond';
+    elFormulaCond.textContent = t.formulaCondActive;
+  } else {
+    elStatusBox.className = 'status-banner status-ok';
+    const expectedSign = appState.batteryReversed ^ appState.polesSwapped ? -1 : 1;
+    if (expectedSign > 0) {
+      elStatusBox.textContent = appState.playing ? t.statusCW : t.statusCWPaused;
     } else {
-      rig.setVectorsVisible({ F: true, B: true, I: true });
-      rig.orientTo(bVec, new THREE.Vector3(0, 0, iSign), new THREE.Vector3(0, fSign, 0));
+      elStatusBox.textContent = appState.playing ? t.statusCCW : t.statusCCWPaused;
     }
-  };
+    elFormulaCond.className = 'formula-cond';
+    elFormulaCond.textContent = t.formulaCondActive;
+  }
 
-  applyOneHand(
-    handLeft,
-    -1.08,
-    leftI,
-    leftF,
-    appState.handMode === 'left' || appState.handMode === 'both'
-  );
-  applyOneHand(
-    handRight,
-    1.08,
-    rightI,
-    rightF,
-    appState.handMode === 'right' || appState.handMode === 'both'
-  );
-}
-
-function updateVisuals() {
-  const phys = getCurrentPhysics();
-  motor.applyState(phys, {
+  // Draw synchronized 2D Canvas
+  drawCrossSectionAndTorque(elCrossCanvas, phys, {
     hasCommutator: appState.hasCommutator,
     multiTurn: appState.multiTurn,
-    showForces: appState.showForces,
+    batteryReversed: appState.batteryReversed,
+    polesSwapped: appState.polesSwapped,
+    magnetEnabled: appState.magnetEnabled,
+    circuitClosed: appState.circuitClosed,
     showBField: appState.showBField,
-    showEye: appState.showEye,
-    showInertia: phys.nearDeadSpot,
-    batteryReversed: appState.batteryReversed,
-    polesSwapped: appState.polesSwapped,
-  });
-
-  updateHands(phys);
-
-  // Sync 2D Cross-Section + Torque graph
-  drawCrossSectionAndTorque(csCanvas, phys, {
-    hasCommutator: appState.hasCommutator,
-    multiTurn: appState.multiTurn,
-    batteryReversed: appState.batteryReversed,
-    polesSwapped: appState.polesSwapped,
+    showForces: appState.showForces,
     lang: appState.lang,
   });
 
-  // Update live readouts & status banner
-  const t = I18N[appState.lang];
-  document.getElementById('valAngle').textContent = `${Math.round(appState.thetaDeg % 360)}°`;
-  document.getElementById('valTorque').textContent = `${phys.torqueCW.toFixed(2)}`;
-  document.getElementById('valCurrent').textContent = phys.inGap
-    ? 'I = 0 (Gap)'
-    : phys.iA > 0
-    ? 'A:⊙  B:⊗'
-    : 'A:⊗  B:⊙';
-
-  const statusBox = document.getElementById('liveStatusBox');
-  let statusText = t.statusCW;
-  let statusClass = 'status-ok';
-  if (phys.inGap) {
-    statusText = t.statusGap;
-    statusClass = 'status-gap';
-  } else if (!appState.hasCommutator && Math.cos(phys.thetaRad) < -0.05) {
-    statusText = t.statusBrake;
-    statusClass = 'status-err';
-  } else if (appState.hasCommutator && phys.swapped) {
-    statusText = t.statusSwapped;
-    statusClass = 'status-swap';
-  } else if (phys.torqueCW < -0.05) {
-    statusText = t.statusCCW;
-    statusClass = 'status-ok';
-  }
-  statusBox.textContent = statusText;
-  statusBox.className = `status-banner ${statusClass}`;
-
-  document.getElementById('angleSlider').value = String(Math.round(appState.thetaDeg));
-  document.getElementById('angleNum').textContent = `${Math.round(appState.thetaDeg)}°`;
+  markDirty();
 }
 
-// =========================================================================
-// UI Translations & Wiring
-// =========================================================================
+// ============================================================================
+// 6. BILINGUAL UI & TRANSLATIONS
+// ============================================================================
+function setButtonToggleState(id, active) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.classList.toggle('active', active);
+  el.setAttribute('aria-pressed', String(active));
+}
+
 function applyTranslations() {
   const t = I18N[appState.lang];
+  document.documentElement.lang = appState.lang === 'zh' ? 'zh-HK' : 'en';
+  document.title = t.pageTitle;
+
   document.querySelectorAll('[data-i18n]').forEach((el) => {
     const key = el.getAttribute('data-i18n');
     if (t[key] !== undefined) el.textContent = t[key];
   });
-  document.getElementById('btnPlay').textContent = appState.playing ? t.pause : t.play;
-  document.getElementById('btnSlow').textContent = appState.slowMo ? t.normalSpeed : t.slowMo;
-  renderInspector();
+
+  const btnLangZh = document.getElementById('btnLangZh');
+  const btnLangEn = document.getElementById('btnLangEn');
+  btnLangZh.classList.toggle('active', appState.lang === 'zh');
+  btnLangZh.setAttribute('aria-pressed', String(appState.lang === 'zh'));
+  btnLangEn.classList.toggle('active', appState.lang === 'en');
+  btnLangEn.setAttribute('aria-pressed', String(appState.lang === 'en'));
+
+  const btnPlay = document.getElementById('btnPlay');
+  btnPlay.textContent = appState.playing ? t.pause : t.play;
+  btnPlay.setAttribute('aria-pressed', String(appState.playing));
+
+  populatePartPicker();
+  populateGlossary();
+
+  if (appState.selectedPart) showPartInspector(appState.selectedPart);
   renderQuiz();
-  updateVisuals();
+  syncScene();
 }
 
-function renderInspector() {
-  const card = document.getElementById('partInspector');
-  if (!appState.selectedPartId || !PART_INFO[appState.selectedPartId]) {
-    card.classList.add('hidden');
-    return;
+function setLanguage(lang) {
+  const safe = lang === 'en' ? 'en' : 'zh';
+  appState.lang = safe;
+  try {
+    localStorage.setItem(STORAGE_LANG_KEY, safe);
+  } catch {
+    // ignore
   }
-  const info = PART_INFO[appState.selectedPartId][appState.lang];
-  document.getElementById('partName').textContent = info.name;
-  document.getElementById('partDesc').textContent = info.desc;
-  card.classList.remove('hidden');
+  applyTranslations();
+}
+
+function switchTab(tabName) {
+  appState.activeTab = tabName;
+  document.querySelectorAll('.tab-btn').forEach((b) => {
+    const active = b.dataset.tab === tabName;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-selected', String(active));
+  });
+  document.querySelectorAll('.tab-panel').forEach((p) => {
+    p.classList.toggle('hidden', p.id !== `panel-${tabName}`);
+  });
+  if (tabName === 'quiz' && appState.quizAutoSync && !appState.quizShowSummary) {
+    applyCurrentQuizDemo();
+  }
+}
+
+// ============================================================================
+// 7. CONTROL EVENT HANDLERS
+// ============================================================================
+document.getElementById('btnLangZh').addEventListener('click', () => setLanguage('zh'));
+document.getElementById('btnLangEn').addEventListener('click', () => setLanguage('en'));
+
+document.getElementById('btnView3d').addEventListener('click', () =>
+  flyToCamera(VIEW_PRESETS['3d'].pos, VIEW_PRESETS['3d'].target, '3d')
+);
+document.getElementById('btnViewEye').addEventListener('click', () =>
+  flyToCamera(VIEW_PRESETS.eye.pos, VIEW_PRESETS.eye.target, 'eye')
+);
+document.getElementById('btnViewComm').addEventListener('click', () =>
+  flyToCamera(VIEW_PRESETS.commutator.pos, VIEW_PRESETS.commutator.target, 'commutator')
+);
+document.getElementById('btnResetView').addEventListener('click', () =>
+  flyToCamera(VIEW_PRESETS['3d'].pos, VIEW_PRESETS['3d'].target, '3d')
+);
+
+document.getElementById('btnDismissTip').addEventListener('click', () => {
+  appState.tipDismissed = true;
+  updateClickTipVisibility();
+});
+
+document.getElementById('btnCloseInspector').addEventListener('click', () => {
+  appState.selectedPart = null;
+  elInspector.classList.add('hidden');
+  elPartPicker.value = '';
+});
+
+elPartPicker.addEventListener('change', (e) => {
+  const pid = e.target.value;
+  if (!pid) {
+    appState.selectedPart = null;
+    elInspector.classList.add('hidden');
+  } else {
+    showPartInspector(pid);
+  }
+});
+
+// Tabs + Arrow key navigation (A11y)
+const tabButtons = Array.from(document.querySelectorAll('.tab-btn'));
+tabButtons.forEach((btn, idx) => {
+  btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  btn.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    e.preventDefault();
+    const nextIdx = e.key === 'ArrowRight'
+      ? (idx + 1) % tabButtons.length
+      : (idx - 1 + tabButtons.length) % tabButtons.length;
+    tabButtons[nextIdx].focus();
+    switchTab(tabButtons[nextIdx].dataset.tab);
+  });
+});
+
+// Structure & Turns
+document.getElementById('btnNoComm').addEventListener('click', () => {
+  appState.hasCommutator = false;
+  syncToggleUI();
+  syncScene();
+});
+document.getElementById('btnSplitRing').addEventListener('click', () => {
+  appState.hasCommutator = true;
+  syncToggleUI();
+  syncScene();
+});
+document.getElementById('btnSingleTurn').addEventListener('click', () => {
+  appState.multiTurn = false;
+  syncToggleUI();
+  if (appState.selectedPart === 'coil') showPartInspector('coil');
+  syncScene();
+});
+document.getElementById('btnMultiTurn').addEventListener('click', () => {
+  appState.multiTurn = true;
+  syncToggleUI();
+  if (appState.selectedPart === 'coil') showPartInspector('coil');
+  syncScene();
+});
+
+// Hand Modes
+document.querySelectorAll('[data-hand]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    appState.handMode = btn.dataset.hand;
+    syncToggleUI();
+    syncScene();
+  });
+});
+
+// Playback & Speeds
+document.getElementById('btnPlay').addEventListener('click', () => {
+  appState.playing = !appState.playing;
+  if (appState.playing) {
+    const thetaRad = (appState.thetaDeg * Math.PI) / 180;
+    const phys = computeMotorState({
+      thetaRad,
+      hasCommutator: appState.hasCommutator,
+      multiTurn: appState.multiTurn,
+      batteryReversed: appState.batteryReversed,
+      polesSwapped: appState.polesSwapped,
+      magnetEnabled: appState.magnetEnabled,
+      circuitClosed: appState.circuitClosed,
+    });
+    if (appState.magnetEnabled && appState.circuitClosed && phys.inGap && Math.abs(appState.omegaDegPerSec) < 5) {
+      const expectedDir = appState.batteryReversed ^ appState.polesSwapped ? -1 : 1;
+      appState.omegaDegPerSec = 55 * expectedDir;
+      appState.gapKickActive = true;
+    }
+  }
+  applyTranslations();
+});
+
+document.querySelectorAll('[data-speed]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    appState.speedScale = Number(btn.dataset.speed) || 0.5;
+    syncToggleUI();
+  });
+});
+
+elAngleSlider.addEventListener('input', (e) => {
+  appState.playing = false;
+  appState.omegaDegPerSec = 0;
+  appState.thetaDeg = normalizeDeg(Number(e.target.value));
+  applyTranslations();
+});
+
+document.querySelectorAll('[data-preset]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    appState.playing = false;
+    appState.omegaDegPerSec = 0;
+    appState.thetaDeg = normalizeDeg(Number(btn.dataset.preset));
+    applyTranslations();
+  });
+});
+
+// What-If & Physics Toggles
+document.getElementById('btnRevBat').addEventListener('click', () => {
+  appState.batteryReversed = !appState.batteryReversed;
+  syncToggleUI();
+  syncScene();
+});
+document.getElementById('btnSwapPoles').addEventListener('click', () => {
+  appState.polesSwapped = !appState.polesSwapped;
+  syncToggleUI();
+  syncScene();
+});
+document.getElementById('btnToggleMagnet').addEventListener('click', () => {
+  appState.magnetEnabled = !appState.magnetEnabled;
+  if (!appState.magnetEnabled) appState.omegaDegPerSec = 0;
+  syncToggleUI();
+  syncScene();
+});
+document.getElementById('btnToggleCircuit').addEventListener('click', () => {
+  appState.circuitClosed = !appState.circuitClosed;
+  if (!appState.circuitClosed) appState.omegaDegPerSec = 0;
+  syncToggleUI();
+  syncScene();
+});
+document.getElementById('btnShowB').addEventListener('click', () => {
+  appState.showBField = !appState.showBField;
+  syncToggleUI();
+  syncScene();
+});
+document.getElementById('btnShowF').addEventListener('click', () => {
+  appState.showForces = !appState.showForces;
+  syncToggleUI();
+  syncScene();
+});
+document.getElementById('btnShowEye').addEventListener('click', () => {
+  appState.showEye = !appState.showEye;
+  syncToggleUI();
+  syncScene();
+});
+document.getElementById('btnEcoMode').addEventListener('click', () => {
+  appState.ecoMode = !appState.ecoMode;
+  if (webglAvailable && renderer && keyLight) {
+    renderer.shadowMap.enabled = !appState.ecoMode;
+    keyLight.castShadow = !appState.ecoMode;
+    renderer.setPixelRatio(appState.ecoMode ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    handleResize();
+  }
+  syncToggleUI();
+  markDirty();
+});
+
+// Reset Simulation (preserves chosen language)
+document.getElementById('btnResetSim').addEventListener('click', () => {
+  const keepLang = appState.lang;
+  Object.assign(appState, {
+    ...DEFAULT_STATE,
+    lang: keepLang,
+    activeTab: webglAvailable ? 'controls' : 'diagram',
+    quizQueue: QUIZ_QUESTIONS.map((_, i) => i),
+    quizCursor: 0,
+    quizAnswers: {},
+    quizShowSummary: false,
+    quizAutoSync: appState.quizAutoSync,
+  });
+  saveQuizState();
+  if (webglAvailable && renderer && keyLight) {
+    renderer.shadowMap.enabled = true;
+    keyLight.castShadow = true;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    handleResize();
+  }
+  elInspector.classList.add('hidden');
+  elPartPicker.value = '';
+  flyToCamera(VIEW_PRESETS['3d'].pos, VIEW_PRESETS['3d'].target, '3d');
+  switchTab(appState.activeTab);
+  syncToggleUI();
+  applyTranslations();
+});
+
+function syncToggleUI() {
+  setButtonToggleState('btnNoComm', !appState.hasCommutator);
+  setButtonToggleState('btnSplitRing', appState.hasCommutator);
+  setButtonToggleState('btnSingleTurn', !appState.multiTurn);
+  setButtonToggleState('btnMultiTurn', appState.multiTurn);
+
+  document.querySelectorAll('[data-hand]').forEach((b) => {
+    const active = b.dataset.hand === appState.handMode;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-pressed', String(active));
+  });
+  document.querySelectorAll('[data-speed]').forEach((b) => {
+    const active = Number(b.dataset.speed) === appState.speedScale;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-pressed', String(active));
+  });
+
+  setButtonToggleState('btnRevBat', appState.batteryReversed);
+  setButtonToggleState('btnSwapPoles', appState.polesSwapped);
+  setButtonToggleState('btnToggleMagnet', appState.magnetEnabled);
+  setButtonToggleState('btnToggleCircuit', appState.circuitClosed);
+  setButtonToggleState('btnShowB', appState.showBField);
+  setButtonToggleState('btnShowF', appState.showForces);
+  setButtonToggleState('btnShowEye', appState.showEye);
+  setButtonToggleState('btnEcoMode', appState.ecoMode);
+}
+
+// ============================================================================
+// 8. EXAM QUIZ MODULE (PREV/NEXT, SUMMARY CARD, RETRY MISSED, PERSISTENCE)
+// ============================================================================
+const chkQuizAutoSync = document.getElementById('chkQuizAutoSync');
+const quizSummaryEl = document.getElementById('quizSummary');
+const quizActiveCard = document.getElementById('quizActiveCard');
+
+chkQuizAutoSync.checked = appState.quizAutoSync;
+chkQuizAutoSync.addEventListener('change', (e) => {
+  appState.quizAutoSync = e.target.checked;
+  saveQuizState();
+  if (appState.quizAutoSync && appState.activeTab === 'quiz' && !appState.quizShowSummary) {
+    applyCurrentQuizDemo();
+  }
+});
+
+function computeQuizStats() {
+  let score = 0;
+  const missedIndices = [];
+  QUIZ_QUESTIONS.forEach((item, idx) => {
+    const ans = appState.quizAnswers[item.id];
+    if (ans === item.ans) score++;
+    else missedIndices.push(idx);
+  });
+  return { score, total: QUIZ_QUESTIONS.length, missedIndices };
+}
+
+function applyQuizDemo(item) {
+  if (!item?.demo) return;
+  appState.playing = false;
+  appState.omegaDegPerSec = 0;
+  appState.magnetEnabled = true;
+  appState.circuitClosed = true;
+  Object.assign(appState, item.demo);
+  syncToggleUI();
+  applyTranslations();
+}
+
+function applyCurrentQuizDemo() {
+  const qIdx = appState.quizQueue[appState.quizCursor] ?? 0;
+  const item = QUIZ_QUESTIONS[qIdx];
+  if (!item?.demo) return;
+  appState.playing = false;
+  appState.omegaDegPerSec = 0;
+  appState.magnetEnabled = true;
+  appState.circuitClosed = true;
+  Object.assign(appState, item.demo);
+  syncToggleUI();
+  syncScene();
+}
+
+function renderQuizSummary() {
+  const t = I18N[appState.lang];
+  const { score, total, missedIndices } = computeQuizStats();
+  quizActiveCard.classList.add('hidden');
+  quizSummaryEl.classList.remove('hidden');
+  quizSummaryEl.innerHTML = '';
+
+  const h4 = document.createElement('h4');
+  h4.textContent = `${t.quizSummaryTitle} — ${score} / ${total}`;
+  const p = document.createElement('p');
+  p.textContent = missedIndices.length === 0 ? t.quizAllCorrect : t.quizNeedsReview;
+
+  const btnWrap = document.createElement('div');
+  btnWrap.className = 'btn-grid-2';
+
+  if (missedIndices.length > 0) {
+    const retryBtn = document.createElement('button');
+    retryBtn.textContent = `${t.quizRetryWrong} (${missedIndices.length})`;
+    retryBtn.className = 'active';
+    retryBtn.addEventListener('click', () => {
+      missedIndices.forEach((qi) => {
+        delete appState.quizAnswers[QUIZ_QUESTIONS[qi].id];
+      });
+      appState.quizQueue = missedIndices;
+      appState.quizCursor = 0;
+      appState.quizShowSummary = false;
+      saveQuizState();
+      if (appState.quizAutoSync) applyCurrentQuizDemo();
+      renderQuiz();
+    });
+    btnWrap.appendChild(retryBtn);
+  }
+
+  const restartBtn = document.createElement('button');
+  restartBtn.textContent = t.quizRestart;
+  restartBtn.addEventListener('click', () => {
+    appState.quizQueue = QUIZ_QUESTIONS.map((_, i) => i);
+    appState.quizCursor = 0;
+    appState.quizAnswers = {};
+    appState.quizShowSummary = false;
+    saveQuizState();
+    if (appState.quizAutoSync) applyCurrentQuizDemo();
+    renderQuiz();
+  });
+  btnWrap.appendChild(restartBtn);
+
+  quizSummaryEl.append(h4, p, btnWrap);
 }
 
 function renderQuiz() {
   const t = I18N[appState.lang];
-  const qObj = QUIZ_QUESTIONS[appState.quizIndex];
-  const qData = qObj[appState.lang];
-  const chosen = appState.quizAnswered[appState.quizIndex];
+  if (appState.quizShowSummary) {
+    renderQuizSummary();
+    return;
+  }
 
-  document.getElementById('quizMeta').textContent = `${t.quizProgress} ${appState.quizIndex + 1} / ${QUIZ_QUESTIONS.length} · ${t.quizScore}: ${appState.quizScore}`;
+  quizSummaryEl.classList.add('hidden');
+  quizActiveCard.classList.remove('hidden');
+
+  if (appState.quizCursor >= appState.quizQueue.length) appState.quizCursor = 0;
+  const qIdx = appState.quizQueue[appState.quizCursor] ?? 0;
+  const item = QUIZ_QUESTIONS[qIdx];
+  const qData = item[appState.lang];
+  const chosen = appState.quizAnswers[item.id];
+  const answered = chosen !== undefined;
+  const { score, total } = computeQuizStats();
+
+  document.getElementById('quizMeta').textContent =
+    `${t.quizProgress} ${appState.quizCursor + 1} / ${appState.quizQueue.length} · ${t.quizScore}: ${score} / ${total}`;
   document.getElementById('quizQuestion').textContent = qData.q;
 
-  const optsWrap = document.getElementById('quizOptions');
-  optsWrap.innerHTML = '';
-  qData.opts.forEach((optTxt, idx) => {
+  const optsEl = document.getElementById('quizOptions');
+  const fbEl = document.getElementById('quizFeedback');
+  optsEl.innerHTML = '';
+
+  if (answered) {
+    const ok = chosen === item.ans;
+    fbEl.classList.remove('hidden', 'ok', 'bad');
+    fbEl.classList.add(ok ? 'ok' : 'bad');
+    fbEl.textContent = `${ok ? t.quizCorrect : t.quizWrong} ${qData.exp}`;
+  } else {
+    fbEl.classList.add('hidden');
+  }
+
+  qData.opts.forEach((optText, idx) => {
     const btn = document.createElement('button');
     btn.className = 'quiz-opt';
-    if (chosen !== null) {
-      if (idx === qData.ans) btn.classList.add('correct');
-      else if (idx === chosen) btn.classList.add('wrong');
+    btn.textContent = optText;
+    if (answered) {
       btn.disabled = true;
-    }
-    btn.textContent = optTxt;
-    btn.onclick = () => {
-      if (appState.quizAnswered[appState.quizIndex] !== null) return;
-      appState.quizAnswered[appState.quizIndex] = idx;
-      if (idx === qData.ans) appState.quizScore += 1;
-      renderQuiz();
-    };
-    optsWrap.appendChild(btn);
-  });
-
-  const fb = document.getElementById('quizFeedback');
-  if (chosen !== null) {
-    fb.classList.remove('hidden');
-    fb.className = chosen === qData.ans ? 'quiz-fb ok' : 'quiz-fb bad';
-    fb.textContent = `${chosen === qData.ans ? t.quizCorrect : t.quizWrong} ${qData.exp}`;
-  } else {
-    fb.classList.add('hidden');
-  }
-
-  document.getElementById('btnQuizNext').textContent =
-    appState.quizIndex < QUIZ_QUESTIONS.length - 1 ? t.quizNext : t.quizRestart;
-}
-
-function syncButtonStates() {
-  document.getElementById('btnNoComm').classList.toggle('active', !appState.hasCommutator);
-  document.getElementById('btnSplitRing').classList.toggle('active', appState.hasCommutator);
-  document.getElementById('btnSingleTurn').classList.toggle('active', !appState.multiTurn);
-  document.getElementById('btnMultiTurn').classList.toggle('active', appState.multiTurn);
-  document.getElementById('btnRevBat').classList.toggle('active', appState.batteryReversed);
-  document.getElementById('btnSwapPoles').classList.toggle('active', appState.polesSwapped);
-  document.getElementById('btnShowB').classList.toggle('active', appState.showBField);
-  document.getElementById('btnShowF').classList.toggle('active', appState.showForces);
-  document.getElementById('btnShowEye').classList.toggle('active', appState.showEye);
-  document.querySelectorAll('[data-hand]').forEach((b) => {
-    b.classList.toggle('active', b.getAttribute('data-hand') === appState.handMode);
-  });
-  document.querySelectorAll('.tab-btn').forEach((b) => {
-    b.classList.toggle('active', b.getAttribute('data-tab') === appState.activeTab);
-  });
-  document.querySelectorAll('.tab-panel').forEach((p) => {
-    p.classList.toggle('hidden', p.id !== `panel-${appState.activeTab}`);
-  });
-}
-
-function bindEvents() {
-  document.getElementById('btnLang').onclick = () => {
-    appState.lang = appState.lang === 'zh' ? 'en' : 'zh';
-    applyTranslations();
-  };
-
-  document.getElementById('btnView3d').onclick = () => flyCameraTo([3.4, 2.2, 6.2], [0, 0.1, 0.2]);
-  document.getElementById('btnViewEye').onclick = () => flyCameraTo([0, 0.05, 6.8], [0, 0.0, 0.2]);
-  document.getElementById('btnViewComm').onclick = () => flyCameraTo([1.45, 0.65, 3.35], [0, -0.15, 1.44]);
-
-  document.getElementById('btnResetAll').onclick = () => {
-    appState.hasCommutator = true;
-    appState.multiTurn = true;
-    appState.playing = false;
-    appState.slowMo = false;
-    appState.thetaDeg = 18;
-    appState.omegaDegPerSec = 0;
-    appState.batteryReversed = false;
-    appState.polesSwapped = false;
-    appState.showBField = true;
-    appState.showForces = true;
-    appState.showEye = false;
-    appState.handMode = 'left';
-    appState.selectedPartId = null;
-    flyCameraTo([3.4, 2.2, 6.2], [0, 0.1, 0.2]);
-    syncButtonStates();
-    applyTranslations();
-  };
-
-  document.querySelectorAll('.tab-btn').forEach((b) => {
-    b.onclick = () => {
-      appState.activeTab = b.getAttribute('data-tab');
-      syncButtonStates();
-      updateVisuals();
-    };
-  });
-
-  document.getElementById('btnNoComm').onclick = () => {
-    appState.hasCommutator = false;
-    appState.omegaDegPerSec = 0;
-    syncButtonStates();
-    updateVisuals();
-  };
-  document.getElementById('btnSplitRing').onclick = () => {
-    appState.hasCommutator = true;
-    appState.omegaDegPerSec = 0;
-    syncButtonStates();
-    updateVisuals();
-  };
-  document.getElementById('btnSingleTurn').onclick = () => {
-    appState.multiTurn = false;
-    syncButtonStates();
-    updateVisuals();
-  };
-  document.getElementById('btnMultiTurn').onclick = () => {
-    appState.multiTurn = true;
-    syncButtonStates();
-    updateVisuals();
-  };
-
-  document.getElementById('btnPlay').onclick = () => {
-    appState.playing = !appState.playing;
-    if (appState.playing && Math.abs(appState.omegaDegPerSec) < 5) {
-      appState.omegaDegPerSec = 95 * (appState.batteryReversed ? -1 : 1) * (appState.polesSwapped ? -1 : 1);
-    }
-    applyTranslations();
-  };
-  document.getElementById('btnSlow').onclick = () => {
-    appState.slowMo = !appState.slowMo;
-    applyTranslations();
-  };
-
-  document.getElementById('angleSlider').oninput = (e) => {
-    appState.playing = false;
-    appState.thetaDeg = Number(e.target.value);
-    appState.omegaDegPerSec = 0;
-    applyTranslations();
-  };
-
-  document.querySelectorAll('[data-preset]').forEach((b) => {
-    b.onclick = () => {
-      appState.playing = false;
-      appState.thetaDeg = Number(b.getAttribute('data-preset'));
-      appState.omegaDegPerSec = 0;
-      applyTranslations();
-    };
-  });
-
-  document.getElementById('btnRevBat').onclick = () => {
-    appState.batteryReversed = !appState.batteryReversed;
-    syncButtonStates();
-    updateVisuals();
-  };
-  document.getElementById('btnSwapPoles').onclick = () => {
-    appState.polesSwapped = !appState.polesSwapped;
-    syncButtonStates();
-    updateVisuals();
-  };
-  document.getElementById('btnShowB').onclick = () => {
-    appState.showBField = !appState.showBField;
-    syncButtonStates();
-    updateVisuals();
-  };
-  document.getElementById('btnShowF').onclick = () => {
-    appState.showForces = !appState.showForces;
-    syncButtonStates();
-    updateVisuals();
-  };
-  document.getElementById('btnShowEye').onclick = () => {
-    appState.showEye = !appState.showEye;
-    syncButtonStates();
-    updateVisuals();
-  };
-
-  document.querySelectorAll('[data-hand]').forEach((b) => {
-    b.onclick = () => {
-      appState.handMode = b.getAttribute('data-hand');
-      syncButtonStates();
-      updateVisuals();
-    };
-  });
-
-  document.getElementById('btnCloseInspector').onclick = () => {
-    appState.selectedPartId = null;
-    renderInspector();
-  };
-
-  document.getElementById('btnQuizDemo').onclick = () => {
-    const d = QUIZ_QUESTIONS[appState.quizIndex].demo;
-    appState.playing = false;
-    appState.thetaDeg = d.thetaDeg;
-    appState.hasCommutator = d.hasCommutator;
-    appState.multiTurn = d.multiTurn;
-    appState.batteryReversed = d.batteryReversed;
-    appState.polesSwapped = d.polesSwapped;
-    appState.handMode = d.hand;
-    appState.showEye = true;
-    flyCameraTo([0, 0.08, 6.8], [0, 0.0, 0.2]);
-    syncButtonStates();
-    updateVisuals();
-  };
-
-  document.getElementById('btnQuizNext').onclick = () => {
-    if (appState.quizIndex < QUIZ_QUESTIONS.length - 1) {
-      appState.quizIndex += 1;
+      if (idx === item.ans) btn.classList.add('correct');
+      else if (idx === chosen) btn.classList.add('wrong');
     } else {
-      appState.quizIndex = 0;
-      appState.quizScore = 0;
-      appState.quizAnswered.fill(null);
+      btn.addEventListener('click', () => {
+        appState.quizAnswers[item.id] = idx;
+        saveQuizState();
+        renderQuiz();
+      });
     }
+    optsEl.appendChild(btn);
+  });
+
+  const btnPrev = document.getElementById('btnQuizPrev');
+  const btnNext = document.getElementById('btnQuizNext');
+  btnPrev.disabled = appState.quizCursor === 0;
+  const isLast = appState.quizCursor >= appState.quizQueue.length - 1;
+  btnNext.textContent = isLast ? t.quizFinish : t.quizNext;
+}
+
+document.getElementById('btnQuizDemo').addEventListener('click', () => {
+  const qIdx = appState.quizQueue[appState.quizCursor] ?? 0;
+  applyQuizDemo(QUIZ_QUESTIONS[qIdx]);
+});
+
+document.getElementById('btnQuizPrev').addEventListener('click', () => {
+  if (appState.quizCursor > 0) {
+    appState.quizCursor--;
+    saveQuizState();
+    if (appState.quizAutoSync) applyCurrentQuizDemo();
     renderQuiz();
-  };
+  }
+});
+
+document.getElementById('btnQuizNext').addEventListener('click', () => {
+  if (appState.quizCursor < appState.quizQueue.length - 1) {
+    appState.quizCursor++;
+    saveQuizState();
+    if (appState.quizAutoSync) applyCurrentQuizDemo();
+    renderQuiz();
+  } else {
+    appState.quizShowSummary = true;
+    saveQuizState();
+    renderQuiz();
+  }
+});
+
+// ============================================================================
+// 9. RESIZE & DEMAND-DRIVEN ANIMATION LOOP
+// ============================================================================
+function handleResize() {
+  if (!webglAvailable || !renderer || !camera) return;
+  const w = viewport.clientWidth || 800;
+  const h = viewport.clientHeight || 600;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  markDirty();
 }
+window.addEventListener('resize', handleResize);
 
-// =========================================================================
-// Main Loop (Real-time simulation + Smooth Camera Flights)
-// =========================================================================
-const clock = new THREE.Clock();
+document.addEventListener('visibilitychange', () => {
+  tabHidden = document.hidden;
+  if (!tabHidden) {
+    lastTime = performance.now();
+    markDirty();
+  }
+});
 
-function animate() {
+let lastTime = performance.now();
+function animate(now) {
   requestAnimationFrame(animate);
-  const dt = Math.min(0.05, clock.getDelta());
+  if (tabHidden || !webglAvailable) return;
 
-  if (camFlight) {
-    camFlight.t += dt / camFlight.dur;
-    const u = Math.min(1, camFlight.t);
-    const ease = 1 - Math.pow(1 - u, 3);
-    camera.position.lerpVectors(camFlight.fromPos, camFlight.toPos, ease);
-    controls.target.lerpVectors(camFlight.fromTarget, camFlight.toTarget, ease);
-    if (u >= 1) camFlight = null;
+  const dt = Math.min((now - lastTime) / 1000, 0.05);
+  lastTime = now;
+
+  // Camera fly-to animation
+  if (camAnim.active && camera && controls) {
+    camAnim.t = Math.min(1, camAnim.t + dt * 2.8);
+    const u = 1 - Math.pow(1 - camAnim.t, 3);
+    camera.position.lerpVectors(camAnim.startPos, camAnim.endPos, u);
+    controls.target.lerpVectors(camAnim.startTarget, camAnim.endTarget, u);
+    if (camAnim.t >= 1) camAnim.active = false;
+    markDirty();
   }
 
+  // Physics time-stepping
   if (appState.playing) {
-    const phys = getCurrentPhysics();
-    const speedScale = appState.slowMo ? 0.2 : 1.0;
-    const accel = phys.torqueCW * 340.0; // rotational acceleration proportional to torque
-    const damping = appState.hasCommutator ? 1.55 : 2.2;
-    appState.omegaDegPerSec += (accel - damping * appState.omegaDegPerSec) * dt;
-    appState.thetaDeg = (appState.thetaDeg + appState.omegaDegPerSec * dt * speedScale + 720) % 720;
-    updateVisuals();
+    const thetaRad = (appState.thetaDeg * Math.PI) / 180;
+    const phys = computeMotorState({
+      thetaRad,
+      hasCommutator: appState.hasCommutator,
+      multiTurn: appState.multiTurn,
+      batteryReversed: appState.batteryReversed,
+      polesSwapped: appState.polesSwapped,
+      magnetEnabled: appState.magnetEnabled,
+      circuitClosed: appState.circuitClosed,
+    });
+    // Accel scaled so 4-turn spins faster than 1-turn while 0.5x remains readable in class
+    const torqueAccel = phys.torqueCW * 120 * appState.speedScale;
+    appState.omegaDegPerSec = (appState.omegaDegPerSec + torqueAccel * dt) * Math.exp(-1.2 * dt);
+    if (Math.abs(appState.omegaDegPerSec) < 0.15 && Math.abs(torqueAccel) < 0.5) {
+      appState.omegaDegPerSec = 0;
+    }
+    appState.thetaDeg = ((appState.thetaDeg + appState.omegaDegPerSec * dt) % 360 + 360) % 360;
+    syncScene();
   }
 
-  controls.update();
-  renderer.render(scene, camera);
+  if (controls) {
+    const moved = controls.update();
+    if (moved) needsRender = true;
+  }
+
+  if (needsRender && renderer && scene && camera) {
+    renderer.render(scene, camera);
+    needsRender = false;
+  }
 }
 
-// Boot (Progressive non-blocking: render 3D DC motor immediately, stream GLB hand asynchronously)
-(async () => {
-  bindEvents();
-  syncButtonStates();
-  applyTranslations();
-  updateVisuals();
-  animate();
+// ============================================================================
+// 10. BOOTSTRAP
+// ============================================================================
+handleResize();
+syncToggleUI();
+updateClickTipVisibility();
+switchTab(appState.activeTab);
+applyTranslations();
+window.__interactiveReady = true;
+requestAnimationFrame(animate);
 
-  const tpl = await loadFlemingLeftHandTemplate('./assets/models/fleming-left.glb');
-  handLeft = new FlemingLeftHandRig(tpl);
-  handRight = new FlemingLeftHandRig(tpl);
-  scene.add(handLeft.group, handRight.group);
+if (webglAvailable && scene) {
+  loadFlemingLeftHandTemplate('./assets/models/fleming-left.glb')
+    .then((tpl) => {
+      handLeft = new FlemingLeftHandRig(tpl);
+      handRight = new FlemingLeftHandRig(tpl);
+      scene.add(handLeft.group, handRight.group);
+      document.getElementById('handLoadingBadge')?.classList.add('hidden');
+      syncScene();
+    })
+    .catch((err) => {
+      console.warn('3D hand model load error:', err);
+      document.getElementById('handLoadingBadge')?.classList.add('hidden');
+      document.getElementById('handErrorBanner')?.classList.remove('hidden');
+    });
+} else {
+  document.getElementById('handLoadingBadge')?.classList.add('hidden');
+}
 
-  const badge = document.getElementById('handLoadingBadge');
-  if (badge) badge.style.display = 'none';
-
-  updateVisuals();
-  window.__interactiveReady = true;
-})();
+// Expose read-only test handle for automated QA verification
+window.__dcMotorDebug = {
+  getState: () => ({ ...appState }),
+  setAngle: (deg) => {
+    appState.playing = false;
+    appState.omegaDegPerSec = 0;
+    appState.thetaDeg = normalizeDeg(deg);
+    applyTranslations();
+  },
+  getMotorFlags: () => (motor ? { inertiaVisible: motor.inertiaGroup.visible } : null),
+};

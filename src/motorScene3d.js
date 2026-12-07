@@ -134,6 +134,25 @@ function tagPart(root, partId) {
   });
 }
 
+function makeHitProxy(geo, partId, position = [0, 0, 0], rotation = [0, 0, 0]) {
+  const mat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(position[0], position[1], position[2]);
+  mesh.rotation.set(rotation[0], rotation[1], rotation[2]);
+  mesh.userData.partId = partId;
+  mesh.userData.isHitProxy = true;
+  return mesh;
+}
+
+function isObjectVisibleInHierarchy(obj) {
+  let cur = obj;
+  while (cur) {
+    if (!cur.visible) return false;
+    cur = cur.parent;
+  }
+  return true;
+}
+
 /**
  * Full 3D Simple DC Motor Assembly matching all elements in the textbook diagram:
  * - U-shaped magnet yoke + N (Red) & S (White/Blue) poles (supports N<->S swap)
@@ -168,6 +187,10 @@ export class DCMotor3D {
     });
   }
 
+  getVisibleClickableMeshes() {
+    return this.clickableMeshes.filter(isObjectVisibleInHierarchy);
+  }
+
   _buildMagnets() {
     this.magnetGroup = new THREE.Group();
     this.group.add(this.magnetGroup);
@@ -199,6 +222,7 @@ export class DCMotor3D {
     this.matNFace = new THREE.MeshStandardMaterial({ map: this.texN, roughness: 0.42, metalness: 0.08 });
     this.matS = new THREE.MeshStandardMaterial({ color: 0xf4f6fa, roughness: 0.45, metalness: 0.08 });
     this.matSFace = new THREE.MeshStandardMaterial({ map: this.texS, roughness: 0.45, metalness: 0.06 });
+    this.matPoleOff = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.65, metalness: 0.15 });
 
     const poleGeo = new RoundedBoxGeometry(0.46, 1.38, 1.92, 3, 0.04);
     this.poleLeft = new THREE.Mesh(poleGeo, [
@@ -234,6 +258,8 @@ export class DCMotor3D {
         arr.rotation.z = -Math.PI / 2; // points +X (Left -> Right)
         arr.position.set(-0.95, y, z);
         tagPart(arr, 'bField');
+        const hit = makeHitProxy(new THREE.CylinderGeometry(0.068, 0.068, 1.9, 8), 'bField', [0, 0.95, 0]);
+        arr.add(hit);
         this.bFieldGroup.add(arr);
         this.bArrows.push(arr);
       }
@@ -391,6 +417,8 @@ export class DCMotor3D {
     this.brushR.position.set(0.36, 0, 1.44);
     this.brushR.castShadow = true;
     this.brushR.userData.partId = 'brushes';
+    this.brushL.add(makeHitProxy(new THREE.BoxGeometry(0.28, 0.24, 0.34), 'brushes'));
+    this.brushR.add(makeHitProxy(new THREE.BoxGeometry(0.28, 0.24, 0.34), 'brushes'));
     this.brushCircuitGroup.add(this.brushL, this.brushR);
 
     // External circuit wires from brushes down to battery
@@ -439,6 +467,8 @@ export class DCMotor3D {
     );
     wireL.castShadow = true;
     wireR.castShadow = true;
+    wireL.userData.partId = 'battery';
+    wireR.userData.partId = 'battery';
     this.extWires = [wireL, wireR];
     this.brushCircuitGroup.add(wireL, wireR);
 
@@ -461,7 +491,8 @@ export class DCMotor3D {
     );
     tagPart(longPlate, 'battery');
     tagPart(shortPlate, 'battery');
-    this.batteryGroup.add(longPlate, shortPlate, cellGap);
+    tagPart(cellGap, 'battery');
+    this.batteryGroup.add(longPlate, shortPlate, cellGap, makeHitProxy(new THREE.BoxGeometry(0.50, 0.56, 0.34), 'battery'));
     this.brushCircuitGroup.add(this.batteryGroup);
 
     // --- No-Commutator direct leads (shown when hasCommutator = false) ---
@@ -570,18 +601,23 @@ export class DCMotor3D {
       showInertia = false,
       batteryReversed = false,
       polesSwapped = false,
+      magnetEnabled = true,
+      circuitClosed = true,
       assemblyMix = 1.0,
     } = opts;
 
     // 1. Poles & B-field
-    if (polesSwapped) {
+    if (!magnetEnabled) {
+      this.poleLeft.material = this.matPoleOff;
+      this.poleRight.material = this.matPoleOff;
+    } else if (polesSwapped) {
       this.poleLeft.material = [this.matS, this.matS, this.matS, this.matS, this.matSFace, this.matS];
       this.poleRight.material = [this.matN, this.matN, this.matN, this.matN, this.matNFace, this.matN];
     } else {
       this.poleLeft.material = [this.matN, this.matN, this.matN, this.matN, this.matNFace, this.matN];
       this.poleRight.material = [this.matS, this.matS, this.matS, this.matS, this.matSFace, this.matS];
     }
-    this.bFieldGroup.visible = showBField;
+    this.bFieldGroup.visible = Boolean(showBField && magnetEnabled);
     this.bArrows.forEach((arr) => {
       arr.rotation.z = polesSwapped ? Math.PI / 2 : -Math.PI / 2;
       arr.position.x = polesSwapped ? 0.95 : -0.95;
@@ -613,8 +649,9 @@ export class DCMotor3D {
     // Battery polarity flip
     this.batteryGroup.rotation.y = batteryReversed ? Math.PI : 0;
 
-    // 4. Open circuit grey tint at insulating gap
-    const activeExtMat = state.inGap ? this.extWireGreyMat : this.extWireActiveMat;
+    // 4. Open circuit grey tint at insulating gap or external switch open
+    const isCircuitDead = !circuitClosed || state.inGap;
+    const activeExtMat = isCircuitDead ? this.extWireGreyMat : this.extWireActiveMat;
     this.extWires.forEach((w) => {
       w.material = activeExtMat;
     });

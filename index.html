@@ -3,28 +3,38 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>3D Simple DC Motor Interactive Lab — HKDSE / IGCSE</title>
+  <title>3D 簡易直流馬達物理實驗室 — HKDSE / IGCSE</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1120'/%3E%3Ccircle cx='32' cy='32' r='16' fill='none' stroke='%230ea5e9' stroke-width='5' stroke-dasharray='42 8'/%3E%3Ccircle cx='32' cy='32' r='16' fill='none' stroke='%23ef4444' stroke-width='5' stroke-dasharray='42 60' stroke-dashoffset='-50'/%3E%3Cpath d='M32 6 L39 16 H25 Z' fill='%238b3dff'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+HK:wght@400;600;700;800&display=swap" rel="stylesheet" />
   <style>
     :root {
       --bg: #0b1120;
       --panel: #111827;
       --card: #1e293b;
-      --border: rgba(148, 163, 184, 0.22);
+      --border: rgba(148, 163, 184, 0.24);
       --text: #f8fafc;
       --muted: #94a3b8;
       --accent: #38bdf8;
-      --purple: #a855f7;
+      --purple: #8b3dff;
+      --cyan: #0ea5e9;
       --gold: #f59e0b;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      font-family: "PingFang HK", "Hiragino Sans CNS", "Microsoft JhengHei", "Noto Sans TC", system-ui, -apple-system, sans-serif;
+      font-family: "Noto Sans HK", "PingFang HK", "Hiragino Sans CNS", "Microsoft JhengHei", system-ui, -apple-system, sans-serif;
       background: var(--bg);
       color: var(--text);
-      height: 100vh;
+      min-height: 100dvh;
+      height: 100dvh;
       display: flex;
       flex-direction: column;
       overflow: hidden;
+    }
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
     }
     header {
       display: flex;
@@ -33,46 +43,61 @@
       padding: 10px 18px;
       background: rgba(15, 23, 42, 0.96);
       border-bottom: 1px solid var(--border);
-      gap: 12px;
+      gap: 10px;
       flex-wrap: wrap;
+      flex-shrink: 0;
     }
     .brand h1 { font-size: 18px; font-weight: 800; letter-spacing: 0.2px; }
     .brand p { font-size: 12px; color: var(--muted); }
     .header-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-    button {
+    button, select {
       font-family: inherit;
       cursor: pointer;
       border: 1px solid var(--border);
       background: var(--card);
       color: var(--text);
-      padding: 7px 12px;
+      padding: 7px 11px;
       border-radius: 8px;
       font-size: 13px;
       font-weight: 600;
-      transition: all 0.15s ease;
+      transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
     }
-    button:hover { border-color: var(--accent); background: #263449; }
+    button:hover:not(:disabled), select:hover { border-color: var(--accent); background: #263449; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
     button.active {
-      background: rgba(56, 189, 248, 0.2);
+      background: rgba(56, 189, 248, 0.22);
       border-color: var(--accent);
       color: #7dd3fc;
     }
-    #btnLang {
+    .lang-switch {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      overflow: hidden;
+      background: #0f172a;
+    }
+    .lang-switch button {
+      border: none;
+      border-radius: 0;
+      background: transparent;
+      padding: 7px 12px;
+      color: var(--muted);
+    }
+    .lang-switch button.active {
       background: linear-gradient(135deg, #2563eb, #7c3aed);
-      border-color: transparent;
-      color: #fff;
-      font-weight: 700;
+      color: #ffffff;
     }
     main {
       flex: 1;
       display: grid;
-      grid-template-columns: 1fr 440px;
+      grid-template-columns: 1fr 450px;
       min-height: 0;
     }
     #viewport {
       position: relative;
       background: #0f172a;
-      min-height: 360px;
+      min-height: 320px;
+      min-width: 0;
     }
     #canvas3d { display: block; width: 100%; height: 100%; }
     .hud-overlay {
@@ -85,11 +110,14 @@
       align-items: flex-start;
       pointer-events: none;
       gap: 12px;
+      flex-wrap: wrap;
     }
+    .hud-left { display: flex; flex-direction: column; gap: 8px; max-width: 100%; }
     .telemetry {
       display: flex;
+      flex-wrap: wrap;
       gap: 10px;
-      background: rgba(15, 23, 42, 0.84);
+      background: rgba(15, 23, 42, 0.86);
       backdrop-filter: blur(8px);
       border: 1px solid var(--border);
       border-radius: 10px;
@@ -97,29 +125,100 @@
       font-size: 13px;
     }
     .telemetry span strong { color: var(--gold); margin-left: 4px; }
-    .click-tip {
+    .legend-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
       background: rgba(15, 23, 42, 0.82);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 6px 11px;
+      font-size: 11.5px;
+      color: #e2e8f0;
+    }
+    .leg-item { display: inline-flex; align-items: center; gap: 5px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+    .dot-f { background: #8b3dff; }
+    .dot-b { background: #0ea5e9; }
+    .dot-i { background: #f59e0b; }
+    .dot-inertia { background: #f472b6; }
+    .click-tip {
+      background: rgba(15, 23, 42, 0.84);
       border: 1px solid var(--border);
       border-radius: 10px;
       padding: 8px 12px;
       font-size: 12px;
       color: #cbd5e1;
       max-width: 340px;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      pointer-events: auto;
+    }
+    .click-tip.hidden { display: none; }
+    .tip-close {
+      padding: 2px 7px;
+      font-size: 12px;
+      line-height: 1.2;
+      flex-shrink: 0;
+      border-radius: 6px;
+    }
+    .onboard-strip {
+      position: absolute;
+      right: 16px;
+      bottom: 14px;
+      background: rgba(15, 23, 42, 0.82);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 5px 10px;
+      font-size: 11.5px;
+      color: #cbd5e1;
+      pointer-events: none;
+    }
+    #handLoadingBadge, #handErrorBanner {
+      position: absolute;
+      bottom: 14px;
+      left: 16px;
+      pointer-events: none;
+      max-width: 380px;
+    }
+    #handErrorBanner { border-color: #f59e0b; color: #fde68a; }
+    .hidden { display: none !important; }
+    #webglFallback {
+      position: absolute;
+      inset: 24px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      gap: 10px;
+      background: rgba(15, 23, 42, 0.94);
+      border: 1px solid var(--accent);
+      border-radius: 14px;
+      padding: 24px;
     }
     #partInspector {
       position: absolute;
       left: 16px;
-      bottom: 16px;
+      bottom: 48px;
       max-width: 440px;
-      background: rgba(15, 23, 42, 0.94);
+      background: rgba(15, 23, 42, 0.95);
       border: 1px solid var(--accent);
       border-radius: 12px;
       padding: 14px 16px;
       box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+      z-index: 5;
     }
-    #partInspector.hidden { display: none; }
-    .insp-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
-    .insp-head span { font-size: 11px; color: var(--accent); font-weight: 700; text-transform: uppercase; }
+    .insp-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 12px; }
+    .insp-head span { font-size: 12px; color: var(--accent); font-weight: 700; }
+    #btnCloseInspector {
+      min-width: 58px;
+      min-height: 32px;
+      padding: 4px 10px;
+      font-size: 12px;
+    }
     #partName { font-size: 16px; font-weight: 800; margin-bottom: 6px; color: #fde68a; }
     #partDesc { font-size: 13px; line-height: 1.5; color: #e2e8f0; }
 
@@ -135,6 +234,7 @@
       grid-template-columns: repeat(3, 1fr);
       border-bottom: 1px solid var(--border);
       background: #0f172a;
+      flex-shrink: 0;
     }
     .tab-btn {
       border: none;
@@ -145,16 +245,15 @@
       font-size: 13px;
     }
     .tab-btn.active {
-      background: rgba(56, 189, 248, 0.08);
+      background: rgba(56, 189, 248, 0.1);
       border-bottom-color: var(--accent);
       color: var(--accent);
     }
     .tab-body {
       flex: 1;
       overflow-y: auto;
-      padding: 14px 16px 24px;
+      padding: 14px 16px 18px;
     }
-    .tab-panel.hidden { display: none; }
     .section {
       background: var(--card);
       border: 1px solid var(--border);
@@ -162,22 +261,45 @@
       padding: 12px;
       margin-bottom: 12px;
     }
-    .section h3 {
-      font-size: 12px;
+    .section h3, details.section > summary {
+      font-size: 12.5px;
       color: var(--muted);
-      text-transform: uppercase;
-      letter-spacing: 0.4px;
+      letter-spacing: 0.2px;
+      font-weight: 700;
       margin-bottom: 9px;
+      list-style: none;
     }
+    details.section > summary {
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 0;
+      user-select: none;
+    }
+    details.section[open] > summary { margin-bottom: 10px; color: #cbd5e1; }
+    details.section > summary::after { content: '▾'; font-size: 12px; color: var(--accent); }
+    details.section:not([open]) > summary::after { content: '▸'; }
+
     .btn-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .btn-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
     .btn-grid-4 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+
+    .slider-wrap { margin-top: 10px; }
     .slider-row {
       display: flex;
       align-items: center;
       gap: 10px;
-      margin-top: 10px;
     }
     .slider-row input[type="range"] { flex: 1; accent-color: var(--accent); }
+    .slider-ticks {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10.5px;
+      color: var(--muted);
+      margin: 4px 48px 0 2px;
+      user-select: none;
+    }
     .status-banner {
       padding: 10px 12px;
       border-radius: 10px;
@@ -191,6 +313,28 @@
     .status-swap { background: rgba(14, 165, 233, 0.16); border-color: #38bdf8; color: #bae6fd; }
     .status-gap { background: rgba(244, 114, 182, 0.16); border-color: #f472b6; color: #fbcfe8; }
     .status-err { background: rgba(225, 29, 72, 0.18); border-color: #fb7185; color: #fecdd3; }
+    .status-off { background: rgba(100, 116, 139, 0.18); border-color: #94a3b8; color: #cbd5e1; }
+
+    .formula-box {
+      font-size: 12.5px;
+      line-height: 1.6;
+      color: #e2e8f0;
+    }
+    .formula-cond {
+      margin-top: 6px;
+      padding: 5px 8px;
+      border-radius: 6px;
+      background: rgba(56, 189, 248, 0.12);
+      border-left: 3px solid var(--accent);
+      font-weight: 600;
+    }
+    .formula-cond.warn {
+      background: rgba(244, 114, 182, 0.14);
+      border-left-color: #f472b6;
+      color: #fbcfe8;
+    }
+    .small-hint { font-size: 11.5px; color: var(--muted); line-height: 1.45; margin-top: 8px; }
+    #partPicker { width: 100%; margin-top: 4px; }
 
     #crossSectionCanvas {
       width: 100%;
@@ -204,7 +348,7 @@
       border: 1px solid rgba(245, 158, 11, 0.45);
       border-radius: 10px;
       padding: 12px;
-      margin-top: 12px;
+      margin-bottom: 12px;
       font-size: 13px;
       line-height: 1.55;
     }
@@ -212,7 +356,25 @@
     .cheat-step { padding: 4px 8px; border-left: 3px solid var(--accent); margin: 5px 0; background: rgba(255,255,255,0.04); border-radius: 4px; }
     .cheat-note { font-size: 12px; color: var(--muted); margin-top: 6px; }
 
+    .glossary-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .glossary-table td {
+      padding: 6px 4px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+      line-height: 1.4;
+    }
+    .glossary-table td:first-child { font-weight: 700; color: #fde68a; white-space: nowrap; padding-right: 8px; }
+    .glossary-table td:nth-child(2) { color: #7dd3fc; font-weight: 600; padding-right: 8px; }
+
     .quiz-meta { font-size: 12px; color: var(--accent); font-weight: 700; margin-bottom: 8px; }
+    .quiz-sync-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: #cbd5e1;
+      margin-bottom: 10px;
+    }
     .quiz-q { font-size: 15px; font-weight: 700; line-height: 1.5; margin-bottom: 12px; }
     .quiz-opts { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
     .quiz-opt { text-align: left; padding: 10px 12px; line-height: 1.4; }
@@ -221,16 +383,55 @@
     .quiz-fb { padding: 10px 12px; border-radius: 8px; font-size: 13px; line-height: 1.5; margin-bottom: 10px; }
     .quiz-fb.ok { background: rgba(16, 185, 129, 0.16); border: 1px solid #10b981; }
     .quiz-fb.bad { background: rgba(225, 29, 72, 0.16); border: 1px solid #fb7185; }
-    .quiz-fb.hidden { display: none; }
+    .quiz-summary {
+      padding: 14px;
+      border-radius: 10px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid var(--accent);
+      margin-bottom: 12px;
+    }
+    .quiz-summary h4 { color: #fde68a; font-size: 15px; margin-bottom: 6px; }
+    .quiz-summary p { font-size: 13px; line-height: 1.5; margin-bottom: 10px; color: #e2e8f0; }
 
-    @media (max-width: 960px) {
-      body { height: auto; overflow: auto; }
+    .aside-footer {
+      border-top: 1px solid var(--border);
+      padding: 8px 14px;
+      font-size: 11px;
+      color: var(--muted);
+      background: #0f172a;
+      flex-shrink: 0;
+    }
+
+    @media (max-width: 1024px) {
+      body { height: auto; min-height: 100dvh; overflow-y: auto; }
       main { grid-template-columns: 1fr; }
-      #viewport { height: 55vh; }
+      #viewport { height: 54vh; min-height: 320px; }
+      aside { border-left: none; border-top: 1px solid var(--border); }
+      .onboard-strip { display: none; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { transition: none !important; animation: none !important; }
+    }
+
+    @media print {
+      body { height: auto; overflow: visible; background: #ffffff; color: #0f172a; }
+      header, #viewport, .tabs, #liveStatusBox, #panel-controls, #panel-quiz, .aside-footer, details.glossary-sec {
+        display: none !important;
+      }
+      main { display: block; }
+      aside { border: none; background: #ffffff; }
+      #panel-diagram { display: block !important; }
+      .section, .cheat-card {
+        background: #ffffff;
+        color: #0f172a;
+        border: 1px solid #cbd5e1;
+      }
+      .cheat-card h4 { color: #0f172a; }
+      .cheat-step { background: #f8fafc; }
     }
   </style>
   <link rel="modulepreload" href="./vendor/three/three.module.js" />
-  <link rel="preload" href="./assets/models/fleming-left.glb" as="fetch" crossorigin />
   <script type="importmap">
     {
       "imports": {
@@ -250,29 +451,53 @@
       <button id="btnView3d" data-i18n="view3d">3D 斜角全景</button>
       <button id="btnViewEye" data-i18n="viewEye">👁️ 眼睛正面視角</button>
       <button id="btnViewComm" data-i18n="viewCommutator">換向器微距</button>
-      <button id="btnResetAll" data-i18n="resetAll">重設全部</button>
-      <button id="btnLang">English</button>
+      <button id="btnResetView" data-i18n="resetView">重設視角</button>
+      <button id="btnResetSim" data-i18n="resetSim">重設模擬</button>
+      <div class="lang-switch" role="group" aria-label="Language switch">
+        <button id="btnLangZh" data-lang="zh" class="active" aria-pressed="true">中文</button>
+        <button id="btnLangEn" data-lang="en" aria-pressed="false">EN</button>
+      </div>
     </div>
   </header>
 
   <main>
-    <section id="viewport">
+    <section id="viewport" aria-label="3D Motor Simulation Viewport">
       <canvas id="canvas3d"></canvas>
       <div class="hud-overlay">
-        <div class="telemetry">
-          <span>θ:<strong id="valAngle">18°</strong></span>
-          <span>τ:<strong id="valTorque">1.38</strong></span>
-          <span>I:<strong id="valCurrent">A:⊙ B:⊗</strong></span>
+        <div class="hud-left">
+          <div class="telemetry">
+            <span>θ:<strong id="valAngle">18°</strong></span>
+            <span>τ:<strong id="valTorque">3.80 相對值</strong></span>
+            <span>I:<strong id="valCurrent">A:⊙  B:⊗</strong></span>
+          </div>
+          <div class="legend-bar" aria-label="Color and symbol legend">
+            <span class="leg-item"><span class="dot dot-f"></span><span data-i18n="legendF"></span></span>
+            <span class="leg-item"><span class="dot dot-b"></span><span data-i18n="legendB"></span></span>
+            <span class="leg-item"><span class="dot dot-i"></span><span data-i18n="legendI"></span></span>
+            <span class="leg-item" data-i18n="legendOdot"></span>
+            <span class="leg-item" data-i18n="legendOtimes"></span>
+            <span class="leg-item"><span class="dot dot-inertia"></span><span data-i18n="legendInertia"></span></span>
+          </div>
         </div>
-        <div class="click-tip" data-i18n="clickHint"></div>
+        <div id="clickTipBox" class="click-tip">
+          <span data-i18n="clickHint"></span>
+          <button id="btnDismissTip" class="tip-close" type="button" aria-label="Dismiss">×</button>
+        </div>
       </div>
 
-      <div id="handLoadingBadge" class="click-tip" style="position:absolute;bottom:14px;left:16px;pointer-events:none;">⏳ 載入 3D 左手模型中… / Loading 3D Hand…</div>
+      <div id="onboardStrip" class="onboard-strip" data-i18n="onboardHint"></div>
+      <div id="handLoadingBadge" class="click-tip" data-i18n="handLoading">⏳ 載入 3D 左手模型中…</div>
+      <div id="handErrorBanner" class="click-tip hidden" data-i18n="handLoadErr"></div>
 
-      <div id="partInspector" class="hidden">
+      <div id="webglFallback" class="hidden" role="alert">
+        <h2 data-i18n="webglErrTitle"></h2>
+        <p data-i18n="webglErrDesc" style="max-width:440px;color:#cbd5e1;font-size:14px;line-height:1.5;"></p>
+      </div>
+
+      <div id="partInspector" class="hidden" role="region" aria-live="polite">
         <div class="insp-head">
           <span data-i18n="inspectorTitle">3D 零件考綱詳解</span>
-          <button id="btnCloseInspector" data-i18n="close" style="padding:3px 8px;font-size:11px;">關閉</button>
+          <button id="btnCloseInspector" data-i18n="close" type="button">關閉</button>
         </div>
         <div id="partName"></div>
         <div id="partDesc"></div>
@@ -280,50 +505,68 @@
     </section>
 
     <aside>
-      <div class="tabs">
-        <button class="tab-btn active" data-tab="controls" data-i18n="tabControls">模擬控制</button>
-        <button class="tab-btn" data-tab="diagram" data-i18n="tabCrossSection">考卷截面＋力矩圖</button>
-        <button class="tab-btn" data-tab="quiz" data-i18n="tabQuiz">必考小測 (5題)</button>
+      <div class="tabs" role="tablist" aria-label="Lab sections">
+        <button id="tab-controls" class="tab-btn active" role="tab" aria-selected="true" aria-controls="panel-controls" data-tab="controls" data-i18n="tabControls">模擬控制</button>
+        <button id="tab-diagram" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-diagram" data-tab="diagram" data-i18n="tabCrossSection">考卷截面＋力矩圖</button>
+        <button id="tab-quiz" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-quiz" data-tab="quiz" data-i18n="tabQuiz">必考小測 (5題)</button>
       </div>
 
       <div class="tab-body">
-        <div id="liveStatusBox" class="status-banner status-ok"></div>
+        <div id="liveStatusBox" class="status-banner status-ok" aria-live="polite"></div>
 
         <!-- TAB 1: CONTROLS -->
-        <div id="panel-controls" class="tab-panel">
+        <div id="panel-controls" class="tab-panel" role="tabpanel" aria-labelledby="tab-controls">
+          <details class="section" open>
+            <summary data-i18n="formulaTitle">核心物理公式與即時條件</summary>
+            <div class="formula-box">
+              <div data-i18n="formulaF"></div>
+              <div data-i18n="formulaTau"></div>
+              <div id="formulaCondBox" class="formula-cond"></div>
+            </div>
+          </details>
+
           <div class="section">
             <h3 data-i18n="secMode">馬達結構模式</h3>
             <div class="btn-grid-2">
-              <button id="btnNoComm" data-i18n="modeNoComm"></button>
-              <button id="btnSplitRing" class="active" data-i18n="modeSplitRing"></button>
+              <button id="btnNoComm" data-i18n="modeNoComm" aria-pressed="false"></button>
+              <button id="btnSplitRing" class="active" data-i18n="modeSplitRing" aria-pressed="true"></button>
             </div>
             <h3 style="margin-top:10px;" data-i18n="coilTurnsLabel">線圈匝數</h3>
             <div class="btn-grid-2">
-              <button id="btnSingleTurn" data-i18n="turnSingle"></button>
-              <button id="btnMultiTurn" class="active" data-i18n="turnMulti"></button>
+              <button id="btnSingleTurn" data-i18n="turnSingle" aria-pressed="false"></button>
+              <button id="btnMultiTurn" class="active" data-i18n="turnMulti" aria-pressed="true"></button>
             </div>
           </div>
 
           <div class="section">
-            <h3 data-i18n="secHand">3D 弗萊明左手定則模型 (GLB)</h3>
+            <h3 data-i18n="secHand">3D 弗萊明左手定則模型</h3>
             <div class="btn-grid-4">
-              <button data-hand="none" data-i18n="handOff"></button>
-              <button data-hand="left" class="active" data-i18n="handLeft"></button>
-              <button data-hand="right" data-i18n="handRight"></button>
-              <button data-hand="both" data-i18n="handBoth"></button>
+              <button data-hand="none" data-i18n="handOff" aria-pressed="false"></button>
+              <button data-hand="left" class="active" data-i18n="handLeft" aria-pressed="true"></button>
+              <button data-hand="right" data-i18n="handRight" aria-pressed="false"></button>
+              <button data-hand="both" data-i18n="handBoth" aria-pressed="false"></button>
             </div>
           </div>
 
           <div class="section">
             <h3 data-i18n="secPlayback">角度與時間控制</h3>
-            <div class="btn-grid-2">
-              <button id="btnPlay"></button>
-              <button id="btnSlow"></button>
+            <div class="btn-grid-2" style="margin-bottom:8px;">
+              <button id="btnPlay" aria-pressed="false"></button>
+              <div class="btn-grid-3">
+                <button data-speed="0.2" data-i18n="speed02" aria-pressed="false"></button>
+                <button data-speed="0.5" class="active" data-i18n="speed05" aria-pressed="true"></button>
+                <button data-speed="1.0" data-i18n="speed10" aria-pressed="false"></button>
+              </div>
             </div>
-            <div class="slider-row">
-              <span data-i18n="angleLabel" style="font-size:12px;">θ</span>
-              <input id="angleSlider" type="range" min="0" max="720" step="1" value="18" />
-              <strong id="angleNum" style="width:44px;text-align:right;font-size:13px;">18°</strong>
+            <div class="slider-wrap">
+              <div class="slider-row">
+                <label for="angleSlider" data-i18n="angleLabel" style="font-size:12px;">θ</label>
+                <input id="angleSlider" type="range" min="0" max="360" step="1" value="18" />
+                <strong id="angleNum" style="width:44px;text-align:right;font-size:13px;">18°</strong>
+              </div>
+              <div class="slider-ticks" aria-hidden="true">
+                <span>0°</span><span>90°</span><span>180°</span><span>270°</span><span>360°</span>
+              </div>
             </div>
             <h3 style="margin-top:10px;" data-i18n="secShortcuts">4 大必考定格捷徑</h3>
             <div class="btn-grid-4">
@@ -334,22 +577,35 @@
             </div>
           </div>
 
-          <div class="section">
-            <h3 data-i18n="secWhatIf">What-If 變題實驗器</h3>
+          <details class="section" open>
+            <summary data-i18n="secWhatIf">What-If 變題實驗器與圖層</summary>
             <div class="btn-grid-2" style="margin-bottom:8px;">
-              <button id="btnRevBat" data-i18n="revBattery"></button>
-              <button id="btnSwapPoles" data-i18n="swapPoles"></button>
+              <button id="btnRevBat" data-i18n="revBattery" aria-pressed="false"></button>
+              <button id="btnSwapPoles" data-i18n="swapPoles" aria-pressed="false"></button>
+            </div>
+            <div class="btn-grid-2" style="margin-bottom:8px;">
+              <button id="btnToggleMagnet" class="active" data-i18n="toggleMagnet" aria-pressed="true"></button>
+              <button id="btnToggleCircuit" class="active" data-i18n="toggleCircuit" aria-pressed="true"></button>
             </div>
             <div class="btn-grid-2">
-              <button id="btnShowB" class="active" data-i18n="showB"></button>
-              <button id="btnShowF" class="active" data-i18n="showF"></button>
+              <button id="btnShowB" class="active" data-i18n="showB" aria-pressed="true"></button>
+              <button id="btnShowF" class="active" data-i18n="showF" aria-pressed="true"></button>
             </div>
-            <button id="btnShowEye" style="width:100%;margin-top:8px;" data-i18n="showEye"></button>
+            <div class="btn-grid-2" style="margin-top:8px;">
+              <button id="btnShowEye" data-i18n="showEye" aria-pressed="false"></button>
+              <button id="btnEcoMode" data-i18n="ecoMode" aria-pressed="false"></button>
+            </div>
+            <p class="small-hint" data-i18n="visualToggleHint"></p>
+          </details>
+
+          <div class="section">
+            <label for="partPicker" style="display:block;font-size:12px;color:var(--muted);font-weight:700;margin-bottom:6px;" data-i18n="partPickerLabel"></label>
+            <select id="partPicker"></select>
           </div>
         </div>
 
         <!-- TAB 2: 2D CROSS-SECTION & TORQUE -->
-        <div id="panel-diagram" class="tab-panel hidden">
+        <div id="panel-diagram" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-diagram">
           <div class="section">
             <h3 data-i18n="crossSectionTitle">眼睛正面 2D 考卷截面與外電路</h3>
             <canvas id="crossSectionCanvas" width="460" height="440"></canvas>
@@ -361,22 +617,36 @@
             <div class="cheat-step" data-i18n="cheat3"></div>
             <div class="cheat-note" data-i18n="cheatNote"></div>
           </div>
+          <details class="section glossary-sec" open>
+            <summary data-i18n="glossaryTitle"></summary>
+            <table class="glossary-table" id="glossaryTable"></table>
+          </details>
         </div>
 
         <!-- TAB 3: EXAM QUIZ -->
-        <div id="panel-quiz" class="tab-panel hidden">
+        <div id="panel-quiz" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-quiz">
           <div class="section">
-            <div id="quizMeta" class="quiz-meta"></div>
-            <div id="quizQuestion" class="quiz-q"></div>
-            <div id="quizOptions" class="quiz-opts"></div>
-            <div id="quizFeedback" class="quiz-fb hidden"></div>
-            <div class="btn-grid-2">
-              <button id="btnQuizDemo" data-i18n="quizDemoBtn"></button>
-              <button id="btnQuizNext" data-i18n="quizNext"></button>
+            <label class="quiz-sync-row">
+              <input id="chkQuizAutoSync" type="checkbox" checked />
+              <span data-i18n="quizAutoDemo"></span>
+            </label>
+            <div id="quizSummary" class="quiz-summary hidden"></div>
+            <div id="quizActiveCard">
+              <div id="quizMeta" class="quiz-meta"></div>
+              <div id="quizQuestion" class="quiz-q"></div>
+              <div id="quizOptions" class="quiz-opts"></div>
+              <div id="quizFeedback" class="quiz-fb hidden"></div>
+              <div class="btn-grid-3">
+                <button id="btnQuizPrev" data-i18n="quizPrev"></button>
+                <button id="btnQuizDemo" data-i18n="quizDemoBtn"></button>
+                <button id="btnQuizNext" data-i18n="quizNext"></button>
+              </div>
             </div>
           </div>
         </div>
       </div>
+
+      <footer class="aside-footer" data-i18n="footerAttr"></footer>
     </aside>
   </main>
 

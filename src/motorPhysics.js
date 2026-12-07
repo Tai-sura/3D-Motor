@@ -63,12 +63,14 @@ export function computeMotorState({
   multiTurn = true,
   batteryReversed = false,
   polesSwapped = false,
+  magnetEnabled = true,
+  circuitClosed = true,
 }) {
   const tau2 = Math.PI * 2;
   const normAngle = ((thetaRad % tau2) + tau2) % tau2;
   const deg = (normAngle * 180) / Math.PI;
 
-  const bDir = polesSwapped ? -1 : 1; // +1: N (Left) -> S (Right)
+  const bDir = magnetEnabled ? (polesSwapped ? -1 : 1) : 0; // +1: N (Left) -> S (Right), 0: Magnet OFF
   const batSign = batteryReversed ? -1 : 1;
 
   // Insulating gap width +-9 deg around vertical 90 deg & 270 deg
@@ -76,13 +78,18 @@ export function computeMotorState({
   const dist90 = Math.abs(normAngle - Math.PI / 2);
   const dist270 = Math.abs(normAngle - (3 * Math.PI) / 2);
   const inGap = hasCommutator && (dist90 < halfGapRad || dist270 < halfGapRad);
+  const openCircuit = !circuitClosed || inGap;
 
   const cosT = Math.cos(normAngle);
   let iA = 0; // +1 = out of page (odot), -1 = into page (otimes), 0 = open circuit
   let iB = 0;
   let swapped = false;
 
-  if (!hasCommutator) {
+  if (!circuitClosed) {
+    // External switch open -> zero current everywhere
+    iA = 0;
+    iB = 0;
+  } else if (!hasCommutator) {
     // Fixed wires: Side A always keeps batSign, Side B keeps -batSign
     iA = batSign;
     iB = -batSign;
@@ -104,14 +111,15 @@ export function computeMotorState({
   // Lorentz force F = I L x B: with L along +Z (odot = +1) and B along +X (+1) -> +Z x +X = +Y (UP)
   const fAy = iA * bDir;
   const fBy = iB * bDir;
-  const turnScale = multiTurn ? 1.45 : 1.0;
+  const turns = multiTurn ? 4 : 1;
+  const turnScale = multiTurn ? 1.45 : 1.0; // visual cap for 3D arrows
 
-  // Clockwise torque: r x F where xA = -r*cosT -> tau_z(CW) = cosT * fAy
-  const torqueCW = cosT * fAy * turnScale;
+  // Clockwise torque: proportional to N * B * I * A * cos(theta) in relative units
+  const torqueCW = cosT * fAy * turns;
   const torqueMag = Math.abs(torqueCW);
 
-  // Near vertical dead spot (inertia carries coil past vertical)
-  const nearDeadSpot = dist90 < (15 * Math.PI) / 180 || dist270 < (15 * Math.PI) / 180;
+  // Inertia cue strictly when brushes cross the insulating gap (I = 0)
+  const nearDeadSpot = inGap;
 
   return {
     thetaRad,
@@ -119,12 +127,16 @@ export function computeMotorState({
     deg,
     bDir,
     batSign,
+    magnetEnabled,
+    circuitClosed,
     inGap,
+    openCircuit,
     swapped,
     iA,
     iB,
     fAy,
     fBy,
+    turns,
     turnScale,
     torqueCW,
     torqueMag,

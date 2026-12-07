@@ -1,3 +1,6 @@
 renders/
 .hyperframes/
 node_modules/
+assets/mix-vo-v1/
+assets/fonts/
+assets/*.wav

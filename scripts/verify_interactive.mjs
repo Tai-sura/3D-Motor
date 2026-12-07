@@ -17,15 +17,15 @@ const MIME = {
   '.js': 'application/javascript; charset=utf-8',
   '.mjs': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
-  '.ttf': 'font/ttf',
   '.glb': 'model/gltf-binary',
   '.png': 'image/png',
   '.json': 'application/json',
+  '.svg': 'image/svg+xml',
 };
 
 const server = http.createServer((req, res) => {
   const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
-  const rel = urlPath === '/' ? 'interactive.html' : urlPath.replace(/^\/+/, '');
+  const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
   const fullPath = path.resolve(rootDir, rel);
   if (!fullPath.startsWith(rootDir) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
     res.writeHead(404);
@@ -39,7 +39,7 @@ const server = http.createServer((req, res) => {
 
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const port = server.address().port;
-const url = `http://127.0.0.1:${port}/interactive.html`;
+const url = `http://127.0.0.1:${port}/index.html?capture=1`;
 
 let browser;
 try {
@@ -51,18 +51,40 @@ try {
   const page = await browser.newPage();
   await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
 
+  await page.setRequestInterception(true);
+  page.on('request', (req) => {
+    const reqUrl = req.url();
+    if (reqUrl.startsWith(`http://127.0.0.1:${port}/`) || reqUrl.startsWith('data:')) {
+      req.continue();
+    } else {
+      // Abort external Google Fonts in offline sandbox cleanly
+      req.abort();
+    }
+  });
+
   const consoleErrors = [];
   const pageErrors = [];
+  const failedLocal = [];
   page.on('console', (msg) => {
-    if (msg.type() === 'error') consoleErrors.push(msg.text());
+    if (msg.type() === 'error') {
+      const txt = msg.text();
+      if (!txt.includes('fonts.googleapis') && !txt.includes('net::ERR_FAILED')) {
+        consoleErrors.push(txt);
+      }
+    }
   });
   page.on('pageerror', (err) => pageErrors.push(err.message));
+  page.on('response', (res) => {
+    if (res.url().startsWith(`http://127.0.0.1:${port}/`) && res.status() >= 400) {
+      failedLocal.push(`${res.status()} ${res.url()}`);
+    }
+  });
 
   await page.goto(url, { waitUntil: 'networkidle0', timeout: 45000 });
   await page.waitForFunction(() => window.__interactiveReady === true, { timeout: 45000 });
-  await new Promise((r) => setTimeout(r, 600));
+  await new Promise((r) => setTimeout(r, 700));
 
-  // Verify WebGL canvas has real rendered content (not blank)
+  // 1. WebGL rendered pixels check
   const webglCheck = await page.evaluate(() => {
     const c = document.getElementById('canvas3d');
     const gl = c.getContext('webgl2') || c.getContext('webgl');
@@ -71,28 +93,117 @@ try {
     return { w: c.width, h: c.height, centerRGBA: Array.from(px) };
   });
 
-  // 1. Capture ZH desktop screenshot (Controls tab + Left hand)
+  // 2. Check color text fix & dynamic coil name (multi -> single -> multi)
+  await page.select('#partPicker', 'bField');
+  const bDescZh = await page.$eval('#partDesc', (el) => el.textContent);
+  await page.select('#partPicker', 'coil');
+  const coilMultiZh = await page.$eval('#partName', (el) => el.textContent);
+  await page.click('#btnSingleTurn');
+  const coilSingleZh = await page.$eval('#partName', (el) => el.textContent);
+  await page.click('#btnMultiTurn');
+  await page.click('#btnCloseInspector');
+
+  // 3. Check 4x torque scaling at 0 deg & B=0 / Circuit Open physics switches
+  await page.click('[data-preset="0"]');
+  const tauMulti = await page.$eval('#valTorque', (el) => el.textContent);
+  await page.click('#btnSingleTurn');
+  const tauSingle = await page.$eval('#valTorque', (el) => el.textContent);
+  await page.click('#btnMultiTurn');
+  await page.click('#btnToggleMagnet');
+  const tauNoB = await page.$eval('#valTorque', (el) => el.textContent);
+  await page.click('#btnToggleMagnet');
+  await page.click('#btnToggleCircuit');
+  const curOpen = await page.$eval('#valCurrent', (el) => el.textContent);
+  await page.click('#btnToggleCircuit');
+
+  // 4. Check angle consistency & inertia strictly at 90 gap (NOT 105)
+  await page.click('[data-preset="90"]');
+  const at90 = await page.evaluate(() => ({
+    hud: document.getElementById('valAngle').textContent,
+    slider: document.getElementById('angleNum').textContent,
+    inertia: window.__dcMotorDebug.getMotorFlags()?.inertiaVisible,
+  }));
+  await page.click('[data-preset="105"]');
+  const at105 = await page.evaluate(() => ({
+    hud: document.getElementById('valAngle').textContent,
+    slider: document.getElementById('angleNum').textContent,
+    inertia: window.__dcMotorDebug.getMotorFlags()?.inertiaVisible,
+  }));
+
+  await page.evaluate(() => window.__dcMotorDebug.setAngle(18));
+  await new Promise((r) => setTimeout(r, 300));
   await page.screenshot({ path: path.join(rootDir, 'renders', 'qc_interactive_desktop_zh.png') });
 
-  // 2. Switch to English, select 105° Swapped preset, then open 2D Cross-Section tab
-  await page.click('#btnLang');
+  // 5. Switch to EN, verify html lang, title, tab text, persistence on reload
+  await page.click('#btnLangEn');
   await page.click('[data-preset="105"]');
   await page.click('[data-tab="diagram"]');
-  await new Promise((r) => setTimeout(r, 450));
+  await new Promise((r) => setTimeout(r, 400));
+  const enCheck = await page.evaluate(() => ({
+    lang: document.documentElement.lang,
+    title: document.title,
+    tabDiagram: document.getElementById('tab-diagram').textContent,
+  }));
   await page.screenshot({ path: path.join(rootDir, 'renders', 'qc_interactive_desktop_en.png') });
 
-  // 3. Quick sanity test on Quiz tab
-  await page.click('[data-tab="quiz"]');
-  await new Promise((r) => setTimeout(r, 150));
-  const quizText = await page.$eval('#quizQuestion', (el) => el.textContent);
+  // 6. Reload & verify language persisted as 'en'
+  await page.reload({ waitUntil: 'networkidle0', timeout: 45000 });
+  await page.waitForFunction(() => window.__interactiveReady === true, { timeout: 45000 });
+  const persistedLang = await page.evaluate(() => document.documentElement.lang);
 
-  console.log(JSON.stringify({
-    ok: consoleErrors.length === 0 && pageErrors.length === 0,
-    consoleErrors,
-    pageErrors,
-    webglCheck,
-    quizSampleEN: quizText,
-  }, null, 2));
+  // 7. Quiz end UX check (Q1 -> Q5 -> Finish -> Summary card)
+  await page.click('[data-tab="quiz"]');
+  for (let i = 0; i < 4; i++) await page.click('#btnQuizNext');
+  const q5NextLabelBeforeFinish = await page.$eval('#btnQuizNext', (el) => el.textContent);
+  await page.click('#btnQuizNext');
+  const summaryVisible = await page.evaluate(() => !document.getElementById('quizSummary').classList.contains('hidden'));
+
+  // 8. Mobile viewport screenshot check
+  await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 });
+  await page.click('#btnLangZh');
+  await page.click('[data-tab="controls"]');
+  await new Promise((r) => setTimeout(r, 350));
+  await page.screenshot({ path: path.join(rootDir, 'renders', 'qc_interactive_mobile_zh.png') });
+
+  const assertions = {
+    bDescFixed: bDescZh.includes('青藍') && !bDescZh.includes('綠色'),
+    coilNameDynamic: coilMultiZh.includes('4-Turn') && coilSingleZh.includes('1-Turn'),
+    torque4x: tauMulti.startsWith('+4.00') && tauSingle.startsWith('+1.00'),
+    physicsSwitches: tauNoB.startsWith('0.00') && curOpen.includes('I = 0'),
+    angleAndInertiaFixed:
+      at90.hud === '90°' &&
+      at90.slider === '90°' &&
+      at90.inertia === true &&
+      at105.hud === '105°' &&
+      at105.slider === '105°' &&
+      at105.inertia === false,
+    i18nAndPersist: enCheck.lang === 'en' && enCheck.tabDiagram.includes('Torque') && persistedLang === 'en',
+    quizSummaryWorks: q5NextLabelBeforeFinish.includes('Finish') && summaryVisible === true,
+  };
+
+  const allPassed =
+    consoleErrors.length === 0 &&
+    pageErrors.length === 0 &&
+    failedLocal.length === 0 &&
+    webglCheck.centerRGBA.some((v) => v > 0) &&
+    Object.values(assertions).every(Boolean);
+
+  console.log(
+    JSON.stringify(
+      {
+        ok: allPassed,
+        consoleErrors,
+        pageErrors,
+        failedLocal,
+        webglCheck,
+        assertions,
+        samples: { tauMulti, tauSingle, tauNoB, at90, at105, enCheck, q5NextLabelBeforeFinish },
+      },
+      null,
+      2
+    )
+  );
+  if (!allPassed) process.exitCode = 1;
 } finally {
   if (browser) await browser.close();
   server.close();
