@@ -5,18 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>3D Simple DC Motor Interactive Lab — HKDSE / IGCSE</title>
   <style>
-    @font-face {
-      font-family: "Noto Sans HK";
-      src: url("assets/fonts/NotoSansHK-VF.ttf") format("truetype");
-      font-weight: 100 900;
-      font-display: swap;
-    }
-    @font-face {
-      font-family: "Noto Serif HK";
-      src: url("assets/fonts/NotoSerifHK-VF.ttf") format("truetype");
-      font-weight: 200 900;
-      font-display: swap;
-    }
     :root {
       --bg: #0b1120;
       --panel: #111827;
@@ -30,7 +18,7 @@
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      font-family: "Noto Sans HK", system-ui, sans-serif;
+      font-family: "PingFang HK", "Hiragino Sans CNS", "Microsoft JhengHei", "Noto Sans TC", system-ui, -apple-system, sans-serif;
       background: var(--bg);
       color: var(--text);
       height: 100vh;
@@ -241,6 +229,8 @@
       #viewport { height: 55vh; }
     }
   </style>
+  <link rel="modulepreload" href="./vendor/three/three.module.js" />
+  <link rel="preload" href="./assets/models/fleming-left.glb" as="fetch" crossorigin />
   <script type="importmap">
     {
       "imports": {
@@ -276,6 +266,8 @@
         </div>
         <div class="click-tip" data-i18n="clickHint"></div>
       </div>
+
+      <div id="handLoadingBadge" class="click-tip" style="position:absolute;bottom:14px;left:16px;pointer-events:none;">⏳ 載入 3D 左手模型中… / Loading 3D Hand…</div>
 
       <div id="partInspector" class="hidden">
         <div class="insp-head">

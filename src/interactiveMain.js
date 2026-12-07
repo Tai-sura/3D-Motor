@@ -71,7 +71,7 @@ const hemi = new THREE.HemisphereLight(0xfff8ee, 0x334155, 1.05);
 const key = new THREE.DirectionalLight(0xfff7ed, 2.0);
 key.position.set(4.5, 7.0, 6.0);
 key.castShadow = true;
-key.shadow.mapSize.set(2048, 2048);
+key.shadow.mapSize.set(1024, 1024);
 key.shadow.bias = -0.0003;
 const rim = new THREE.DirectionalLight(0x93c5fd, 0.9);
 rim.position.set(-4.5, 3.0, -4.5);
@@ -538,18 +538,22 @@ function animate() {
   renderer.render(scene, camera);
 }
 
-// Boot
+// Boot (Progressive non-blocking: render 3D DC motor immediately, stream GLB hand asynchronously)
 (async () => {
   bindEvents();
   syncButtonStates();
   applyTranslations();
+  updateVisuals();
+  animate();
 
   const tpl = await loadFlemingLeftHandTemplate('./assets/models/fleming-left.glb');
   handLeft = new FlemingLeftHandRig(tpl);
   handRight = new FlemingLeftHandRig(tpl);
   scene.add(handLeft.group, handRight.group);
 
+  const badge = document.getElementById('handLoadingBadge');
+  if (badge) badge.style.display = 'none';
+
   updateVisuals();
   window.__interactiveReady = true;
-  animate();
 })();

@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simple DC Motor — 3D IG Physics Reel</title>
+  <style>
+    @font-face {
+      font-family: "Noto Sans HK";
+      src: url("assets/fonts/NotoSansHK-VF.ttf") format("truetype");
+      font-weight: 100 900;
+      font-display: block;
+    }
+    @font-face {
+      font-family: "Noto Serif HK";
+      src: url("assets/fonts/NotoSerifHK-VF.ttf") format("truetype");
+      font-weight: 200 900;
+      font-display: block;
+    }
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    html,
+    body {
+      width: 1080px;
+      height: 1920px;
+      overflow: hidden;
+      background: #131922;
+    }
+    #root {
+      position: relative;
+      width: 1080px;
+      height: 1920px;
+      overflow: hidden;
+    }
+    #stage-canvas {
+      display: block;
+      width: 1080px;
+      height: 1920px;
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/three.module.js",
+        "three/addons/": "./vendor/three/addons/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div
+    id="root"
+    data-composition-id="main"
+    data-no-timeline="true"
+    data-start="0"
+    data-duration="30"
+    data-width="1080"
+    data-height="1920"
+    data-fps="30"
+  >
+    <canvas id="stage-canvas" width="1080" height="1920"></canvas>
+  </div>
+  <script type="module" src="./src/reelMain.js"></script>
+</body>
+</html>
